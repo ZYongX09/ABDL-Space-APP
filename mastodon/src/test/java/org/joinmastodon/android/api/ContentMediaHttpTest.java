@@ -72,12 +72,21 @@ public class ContentMediaHttpTest{
 		Bitmap bitmap=Bitmap.createBitmap(8,8,Bitmap.Config.ARGB_8888); ByteArrayOutputStream bytes=new ByteArrayOutputStream(); assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG,100,bytes)); bitmap.recycle();
 		return new MockResponse().setHeader("Content-Type","image/png").setBody(new Buffer().write(bytes.toByteArray()));
 	}
-	@Test public void verifiedMediaUsesHeaderOnlyAndNoDiskOrUnscopedGlobalCache() throws Exception{
+	@Test public void verifiedMediaUsesHeaderAndLegacyRequestsMustBindTheCurrentCredential() throws Exception{
 		ImageLoaderRequest request=request(); assertNotNull(request); assertFalse(downloader.needsDiskCache()); server.enqueue(image());
 		assertNotNull(downloader.getDrawable(request,true,null)); var received=server.takeRequest(2,TimeUnit.SECONDS); assertNotNull(received);
 		assertEquals("Bearer "+session.token.accessToken,received.getHeader("Authorization")); assertFalse(received.getPath().contains(session.token.accessToken));
 		assertFalse(request.getMemoryCacheKey().contains(session.token.accessToken)); assertNotEquals(new UrlImageLoaderRequest("https://api.abdl-space.top/api/v1/media/fictional/preview",32,32).getMemoryCacheKey(),request.getMemoryCacheKey());
-		try{ downloader.getDrawable(new UrlImageLoaderRequest("https://api.abdl-space.top/api/v1/media/fictional/preview"),true,null); fail("Unscoped URL must not fetch authenticated bytes"); }catch(IOException expected){}
+		UrlImageLoaderRequest legacy=new UrlImageLoaderRequest("https://api.abdl-space.top/api/v1/media/fictional/preview");
+		// Existing standalone image widgets are bound to the active credential inside the downloader.
+		assertNotNull(downloader.getDrawable(legacy,true,null));
+		assertEquals(1,server.getRequestCount());
+		var active=HomeTimelineSnapshotCacheTest.field(AccountSessionManager.class,"lastActiveAccountID");
+		active.set(AccountSessionManager.getInstance(),null);
+		try{
+			try{ downloader.getDrawable(legacy,true,null); fail("Legacy URL must not read data without a selected account"); }catch(IOException expected){}
+			assertEquals(1,server.getRequestCount());
+		}finally{ active.set(AccountSessionManager.getInstance(),session.getID()); }
 	}
 	@Test public void foreignCosNbwAndCrossOriginRedirectNeverReceiveBearer() throws Exception{
 		for(String url:java.util.List.of("https://cos.example/api/v1/media/a","https://www.newbabyworld.top/api/v1/media/a","http://api.abdl-space.top/api/v1/media/a","https://api.abdl-space.top@evil.test/api/v1/media/a")) assertFalse(downloader.canHandleRequest(new UrlImageLoaderRequest(url)));
@@ -102,6 +111,20 @@ public class ContentMediaHttpTest{
 		assertFalse(ContentMediaImageDownloader.accepts(cached));
 		coordinator.refresh();
 		assertFalse(ContentMediaImageDownloader.accepts(cached));
+		assertEquals(1,server.getRequestCount());
+	}
+
+	@Test public void anotherDecodeSizeReusesOnlyRawBytesForTheSameOwner() throws Exception{
+		ImageLoaderRequest small=request();
+		ImageLoaderRequest large=ContentMediaImageDownloader.scoped(new UrlImageLoaderRequest("https://api.abdl-space.top/api/v1/media/fictional/preview",96,96));
+		assertNotNull(small); assertNotNull(large);
+		assertNotEquals(small.getMemoryCacheKey(),large.getMemoryCacheKey());
+		assertNull(downloader.getDrawable(ContentMediaImageDownloader.cacheOnly(large,session),true,null));
+		assertEquals(0,server.getRequestCount());
+		server.enqueue(image());
+		assertNotNull(downloader.getDrawable(small,true,null));
+		assertNotNull(downloader.getDrawable(ContentMediaImageDownloader.cacheOnly(large,session),true,null));
+		assertNotNull(downloader.getDrawable(large,true,null));
 		assertEquals(1,server.getRequestCount());
 	}
 

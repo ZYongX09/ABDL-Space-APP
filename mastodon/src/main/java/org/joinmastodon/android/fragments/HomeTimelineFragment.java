@@ -46,14 +46,15 @@ import com.squareup.otto.Subscribe;
 
 import org.joinmastodon.android.BuildConfig;
 import org.joinmastodon.android.E;
+import org.joinmastodon.android.MainActivity;
 import org.joinmastodon.android.R;
+import org.joinmastodon.android.startup.HomeStartupMetrics.Phase;
 import org.joinmastodon.android.api.MastodonAPIRequest;
 import org.joinmastodon.android.api.MastodonErrorResponse;
 import org.joinmastodon.android.api.CacheController;
 import org.joinmastodon.android.api.cache.HomeTimelineSnapshot;
 import org.joinmastodon.android.api.session.AccountSession;
 import me.grishka.appkit.utils.Preloader;
-import me.grishka.appkit.imageloader.ListImageLoaderAdapter;
 import me.grishka.appkit.imageloader.requests.ImageLoaderRequest;
 import org.joinmastodon.android.api.requests.catalog.GetDonationCampaigns;
 import org.joinmastodon.android.api.requests.markers.SaveMarkers;
@@ -61,6 +62,7 @@ import org.joinmastodon.android.api.requests.timelines.GetAllTimeline;
 import org.joinmastodon.android.api.requests.timelines.GetListTimeline;
 import org.joinmastodon.android.api.requests.timelines.GetPublicTimeline;
 import org.joinmastodon.android.api.session.AccountSessionManager;
+import org.joinmastodon.android.api.session.NBWForumOptionsRepository;
 import org.joinmastodon.android.GlobalUserPreferences;
 import org.joinmastodon.android.events.DismissDonationCampaignBannerEvent;
 import org.joinmastodon.android.events.SelfUpdateStateChangedEvent;
@@ -79,6 +81,7 @@ import org.joinmastodon.android.ui.utils.UiUtils;
 import org.joinmastodon.android.ui.viewcontrollers.HomeTimelineMenuController;
 import org.joinmastodon.android.ui.viewcontrollers.ToolbarDropdownMenuController;
 import org.joinmastodon.android.ui.views.FixedAspectRatioImageView;
+import org.joinmastodon.android.ui.views.HomeTimelineSkeletonView;
 import org.joinmastodon.android.ui.views.NestedRecyclerScrollView;
 import org.joinmastodon.android.ui.views.NewPostsButtonContainer;
 import org.joinmastodon.android.updater.GithubSelfUpdater;
@@ -87,8 +90,11 @@ import org.parceler.Parcels;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -155,7 +161,17 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 		if(homeRecoveryGeneration>=0) scheduleHomeRoutingRecovery();
 		return true;
 	};
+	private TextView nbwUnavailableNotice;
+	private HomeTimelineSkeletonView homeSkeleton;
+	private View homeLoadingSpinner;
+	private HomeTimelineGaps homeGaps;
+	private HomeScrollTrace scrollTrace;
+	private Phase startupFrame;
+	private boolean initialHomeResolved, homeSkeletonExposed;
 	private boolean homeHeadInFlight, homeHeadManual, homeHistoryAttempted, showingHomeHistory, homeViewDestroyed;
+	private boolean nbwFeedDegraded, cursorRecovering;
+	private long nbwDisplayUntil;
+	private final Runnable nbwDisplayDeadline=()->expireNBWDisplay();
 	private boolean checkingNewPosts, listRefreshInFlight, ownsRefreshIndicator;
 	private ImageView homeRefreshCircle;
 	private ViewTreeObserver homeRefreshObserver;
@@ -274,11 +290,12 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 
 	private void recoverHomeAfterRoutingChange(){
 		cancelLoading(true);
+		resetNBWDisplay();
 		showingHomeHistory=true;
 		if(list!=null && !data.isEmpty()){
 			HomeScrollAnchor anchor=captureHomeScrollAnchor();
 			ArrayList<Status> localHistory=new ArrayList<>(data);
-			localHistory.removeIf(status->status.id!=null && status.id.startsWith("nbw_"));
+			localHistory.removeIf(this::isNBWRemoteItem);
 			homeSession.filterStatuses(localHistory, getFilterContext());
 			replaceHomeHead(localHistory, null, false);
 			if(anchor!=null) restoreHomeScrollAnchor(anchor);
@@ -340,6 +357,7 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 				return false;
 			}
 			cancelLoading();
+			resetNBWDisplay();
 			if(AccountSessionManager.getInstance().tryGetAccount(accountID)!=null && list!=null){
 				showingHomeHistory=true;
 				replaceHomeHead(List.of(), null, false);
@@ -384,9 +402,11 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 		maxID=null; // Cached opaque cursor is metadata only, never a pagination capability.
 		preloader.setMoreAvailable(false);
 		scheduleHomeIdentityCheck();
+		updateHomeLoadingPresentation();
 		updateHomeRefreshIndicator();
 		if(homeHistoryPending){
 			homeCache.getHomeTimelineSnapshot(homeLease, snapshot->deliverHomeResult(generation, ()->{
+				markStartupLoad(Phase.CACHE_READ);
 				homeHistoryPending=false;
 				if(snapshot!=null && data.isEmpty()){
 					ArrayList<Status> history=new ArrayList<>(snapshot.posts);
@@ -395,6 +415,8 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 						showingHomeHistory=true;
 						replaceHomeHead(history, null, false);
 						dataLoading=true;
+						startupFrame=Phase.CACHE_FRAME;
+						initialHomeResolved=true;
 						showHomeContentImmediately();
 						android.util.Log.i("HomeTimeline", "snapshot rendered "+history.size());
 					}
@@ -417,21 +439,37 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 		request.setCallback(new Callback<>(){
 			@Override public void onSuccess(List<Status> result){
 				deliverHomeResult(generation, ()->{
-					ArrayList<Status> authoritative=new ArrayList<>(result);
-					homeSession.filterStatuses(authoritative, getFilterContext());
-					homeCache.putHomeTimelineSnapshot(homeLease, authoritative, request.getNextMaxID());
+					markStartupLoad(Phase.NETWORK_LOAD);
+					ArrayList<Status> fresh=new ArrayList<>(result);
+					HomeScrollAnchor anchor=captureHomeScrollAnchor();
+					GetAllTimeline.NBWSource source=applyNBWSource(request,fresh,true);
+					homeSession.filterStatuses(fresh,getFilterContext());
+					boolean partial=source==GetAllTimeline.NBWSource.DEGRADED;
 					showingHomeHistory=false;
+					if(partial) mergeHomeRows(fresh,request.getNextMaxID(),retainDisplayedNBW());
+					else{
+						homeCache.putHomeTimelineSnapshot(homeLease,fresh,request.getNextMaxID());
+						replaceHomeHead(fresh,request.getNextMaxID(),request.getNextMaxID()!=null);
+					}
+					boolean handoff=!initialHomeResolved;
+					initialHomeResolved=true;
+					startupFrame=data.isEmpty() ? Phase.EMPTY_FRAME : Phase.NETWORK_FRAME;
+					if(handoff) showHomeContentImmediately();
 					lastAutomaticHomeReadAt=SystemClock.elapsedRealtime();
-					HomeScrollAnchor anchor=homeHeadManual ? null : captureHomeScrollAnchor();
-					replaceHomeHead(authoritative, request.getNextMaxID(), request.getNextMaxID()!=null);
-					if(anchor!=null) restoreHomeScrollAnchor(anchor);
-					android.util.Log.i("HomeTimeline","network rendered "+authoritative.size());
+					if(anchor!=null && (partial || !homeHeadManual)) restoreHomeScrollAnchor(anchor);
+					android.util.Log.i("HomeTimeline","network rendered "+fresh.size());
 					finishHomeHead();
 				});
 			}
 			@Override public void onError(ErrorResponse error){
 				deliverHomeResult(generation, ()->{
-					if(homeHistoryPending && !isHomeAuthorizationError(error)){
+					markStartupLoad(Phase.NETWORK_LOAD);
+					if(request.getNBWSource()==GetAllTimeline.NBWSource.DEGRADED){
+						showNBWDegraded();
+						finishHomeHead();
+						if(!data.isEmpty()) showHomeContentImmediately();
+						else showHomeHeadError(error);
+					}else if(homeHistoryPending && !isHomeAuthorizationError(error)){
 						homeErrorWaitingForHistory=error;
 						currentRequest=null;
 					}else completeHomeFailure(error);
@@ -447,17 +485,42 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 	private void completeHomeFailure(ErrorResponse error){
 		finishHomeHead();
 		if(isHomeAuthorizationError(error)){
+			resetNBWDisplay();
 			homeCache.invalidateHomeTimelineSnapshot();
 			showingHomeHistory=false;
 			replaceHomeHead(List.of(), null, false);
 			loaded=false;
 			doReauthOnErrorRetry=true;
-			super.onError(error);
+			showHomeHeadError(error);
 		}else if(showingHomeHistory || !data.isEmpty()){
 			preloader.setMoreAvailable(false);
 			showHomeContentImmediately();
 			if(homeHeadManual && getActivity()!=null) error.showToast(getActivity());
-		}else super.onError(error);
+		}else showHomeHeadError(error);
+	}
+
+	private void showHomeHeadError(ErrorResponse error){
+		initialHomeResolved=true;
+		startupFrame=Phase.ERROR_FRAME;
+		updateHomeLoadingPresentation();
+		super.onError(error);
+	}
+
+	private void markStartupLoad(Phase phase){
+		if(getActivity() instanceof MainActivity host) host.markHomeLoad(this,phase);
+	}
+
+	public boolean hasStartupHeadPending(){ return homeHeadInFlight; }
+
+	public Phase usableStartupFrame(){
+		if(!isHomeAccountCurrent() || listMode!=ListMode.FOLLOWING || startupFrame==null || getView()==null || !getView().isShown()) return null;
+		boolean drawn=switch(startupFrame){
+			case CACHE_FRAME, NETWORK_FRAME -> content!=null && content.isShown() && content.getAlpha()>0f && list!=null && list.getChildCount()>0 && !data.isEmpty();
+			case EMPTY_FRAME -> emptyView!=null && emptyView.isShown() && emptyView.getAlpha()>0f && data.isEmpty();
+			case ERROR_FRAME -> errorView!=null && errorView.isShown() && errorView.getAlpha()>0f;
+			default -> false;
+		};
+		return drawn ? startupFrame : null;
 	}
 
 	private void scheduleHomeIdentityCheck(){
@@ -472,6 +535,7 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 		dataLoading=false;
 		currentRequest=null;
 		homeHandler.removeCallbacks(homeIdentityCheck);
+		updateHomeLoadingPresentation();
 		refreshDone();
 	}
 
@@ -516,10 +580,35 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 			((LinearLayoutManager)list.getLayoutManager()).scrollToPositionWithOffset(getMainAdapterOffset()+fallback, anchor.offset);
 	}
 
+	private boolean showInitialHomeSkeleton(){
+		return homeHeadInFlight && !initialHomeResolved && !homeHeadManual && data.isEmpty()
+				&& listMode==ListMode.FOLLOWING && isHomeAccountCurrent();
+	}
+
+	private boolean isHomeSkeletonVisible(){ return homeSkeleton!=null && homeSkeleton.getVisibility()==View.VISIBLE; }
+
+	private void updateHomeLoadingPresentation(){
+		if(homeSkeleton==null || homeLoadingSpinner==null) return;
+		boolean loading=showInitialHomeSkeleton();
+		boolean exposed=loading && isResumed() && !isHidden()
+				&& (!(getActivity() instanceof MainActivity host) || host.isHomeShellExposed());
+		if(homeSkeletonExposed!=exposed || (homeSkeleton.getVisibility()==View.VISIBLE)!=loading){
+			homeSkeletonExposed=exposed;
+			homeLoadingSpinner.setVisibility(loading ? View.GONE : View.VISIBLE);
+			homeSkeleton.setPresentation(loading,exposed);
+		}
+		if(loading && progress!=null && progress.getVisibility()!=View.VISIBLE){
+			progress.animate().cancel();
+			progress.setAlpha(1f);
+			progress.setVisibility(View.VISIBLE);
+		}
+	}
+
 	private void showHomeContentImmediately(){
 		if(content!=null){ content.animate().cancel(); content.setAlpha(1f); content.setVisibility(View.VISIBLE); }
 		if(progress!=null){ progress.animate().cancel(); progress.setVisibility(View.GONE); }
 		if(errorView!=null){ errorView.animate().cancel(); errorView.setVisibility(View.GONE); }
+		updateHomeLoadingPresentation();
 		updateHomeRefreshIndicator();
 	}
 
@@ -531,7 +620,7 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 
 	private void updateHomeRefreshIndicator(){
 		if(refreshLayout==null || !refreshLayout.isAttachedToWindow()) return;
-		boolean pending=isRefreshPending() && refreshLayout.isShown();
+		boolean pending=isRefreshPending() && refreshLayout.isShown() && !isHomeSkeletonVisible();
 		if(pending){
 			ownsRefreshIndicator=true;
 			if(!refreshLayout.isRefreshing()) refreshLayout.setRefreshing(true);
@@ -596,10 +685,12 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 	/** Follow the measured window viewport (including a scrolled toolbar or pager), without
 	 * setting padding on the refresh wrapper or resetting its live animation/refresh listener. */
 	private boolean updateHomeRefreshGeometry(){
+		if(isHomeSkeletonVisible()) updateHomeLoadingPresentation();
 		updateHomeRefreshIndicator();
-		if(!refreshLayout.isShown()) return true;
+		View geometryHost=isHomeSkeletonVisible() ? homeSkeleton : refreshLayout;
+		if(!geometryHost.isShown()) return true;
 		Rect viewport=homeRefreshViewport;
-		if(!refreshLayout.getGlobalVisibleRect(viewport)){
+		if(!geometryHost.getGlobalVisibleRect(viewport)){
 			if(homeRefreshCircle!=null) homeRefreshCircle.setAlpha(0f);
 			return true;
 		}
@@ -650,7 +741,11 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 			if(toolbarBounds.left<viewport.right && toolbarBounds.right>viewport.left)
 				viewport.top=Math.max(viewport.top, toolbarBounds.bottom);
 		}
-		positionHomeRefreshCircle(viewport);
+		if(geometryHost==homeSkeleton){
+			homeSkeleton.getLocationInWindow(geometryOrigin);
+			homeSkeleton.setContentInsets(Math.max(0,viewport.top-geometryOrigin[1]),
+					Math.max(list.getPaddingBottom(),geometryOrigin[1]+homeSkeleton.getHeight()-viewport.bottom));
+		}else positionHomeRefreshCircle(viewport);
 		return true;
 	}
 
@@ -688,13 +783,188 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 		if(refreshLayout!=null) refreshLayout.invalidate();
 	}
 
-	@Override protected boolean shouldAutomaticallyTranslateVisibleContent(){ return !showingHomeHistory; }
-	@Override protected boolean shouldFetchMissingNestedQuotes(){ return !showingHomeHistory; }
+	private void updateNBWUnavailableNotice(){
+		if(nbwUnavailableNotice!=null) nbwUnavailableNotice.setVisibility(listMode==ListMode.FOLLOWING && nbwFeedDegraded ? View.VISIBLE : View.GONE);
+	}
+
+	private void resetNBWDisplay(){
+		nbwFeedDegraded=false;
+		nbwDisplayUntil=0;
+		homeHandler.removeCallbacks(nbwDisplayDeadline);
+		updateNBWUnavailableNotice();
+	}
+
+	private void showNBWDegraded(){
+		if(!nbwFeedDegraded){
+			nbwFeedDegraded=true;
+			nbwDisplayUntil=SystemClock.elapsedRealtime()+NBWForumOptionsRepository.DISPLAY_GRACE_MS;
+			homeHandler.postDelayed(nbwDisplayDeadline,NBWForumOptionsRepository.DISPLAY_GRACE_MS);
+			if(preloadedData.stream().anyMatch(this::isNBWRemoteItem)){
+				// Do not continue after an unrendered remote row on the old page chain.
+				preloadedData.clear();
+				maxID=null;
+				resetHomePagination();
+				updateList();
+			}
+			if(imgLoader!=null) imgLoader.updateImages();
+		}
+		expireNBWDisplay();
+		updateNBWUnavailableNotice();
+	}
+
+	@Override protected boolean isNBWRemoteItem(Status status){
+		return status.containsNBWRemoteContent();
+	}
+
+	@Override protected boolean retainDisplayedNBW(){
+		if(listMode!=ListMode.FOLLOWING || showingHomeHistory || !isHomeAccountCurrent()) return false;
+		var snapshot=homeSession.getNBWForumOptionsRepository().getSnapshot();
+		return homeNBWGeneration==snapshot.generation && snapshot.canDisplayRemote
+				&& (!nbwFeedDegraded || SystemClock.elapsedRealtime()<nbwDisplayUntil);
+	}
+
+	private void expireNBWDisplay(){
+		if(!nbwFeedDegraded || retainDisplayedNBW()) return;
+		HomeScrollAnchor anchor=list==null ? null : captureHomeScrollAnchor();
+		if(pruneNBWRemoteItems()){
+			updateList();
+			if(anchor!=null) restoreHomeScrollAnchor(anchor);
+		}
+	}
+
+	@Override protected void onNBWAvailabilityChanged(NBWForumOptionsRepository.Snapshot snapshot, boolean revisionChanged){
+		// A metadata renewal can keep existing rows eligible, but is not a feed response.
+		if(revisionChanged || snapshot.explicitlyDisabled) resetNBWDisplay();
+		else expireNBWDisplay();
+	}
+
+	private GetAllTimeline.NBWSource applyNBWSource(GetAllTimeline request, List<Status> fresh, boolean head){
+		var repository=homeSession.getNBWForumOptionsRepository();
+		var policy=repository.getSnapshot();
+		if(request.getNBWSource()==GetAllTimeline.NBWSource.DISABLED){
+			repository.confirmLocalOnly();
+			// This response is the shutdown decision itself, not a late result of the old epoch.
+			homeNBWGeneration=repository.getSnapshot().generation;
+			homeLease=homeCache.beginHomeTimelineSnapshot();
+			resetNBWDisplay();
+			fresh.removeIf(this::isNBWRemoteItem);
+			if(pruneNBWRemoteItems()) updateList();
+			return GetAllTimeline.NBWSource.DISABLED;
+		}
+		if(policy.explicitlyDisabled || !policy.canRead()) fresh.removeIf(this::isNBWRemoteItem);
+		if(!policy.explicitlyDisabled && request.getNBWSource()==GetAllTimeline.NBWSource.DEGRADED){
+			fresh.removeIf(this::isNBWRemoteItem);
+			showNBWDegraded();
+			return GetAllTimeline.NBWSource.DEGRADED;
+		}
+		// A successful unmarked head is authoritative, including empty heads and older servers.
+		if(head) resetNBWDisplay();
+		return GetAllTimeline.NBWSource.NORMAL;
+	}
+
+	/** A partial head and cursor recovery update the existing list, not the history or scroll position. */
+	private void mergeHomeRows(List<Status> fresh, String cursor, boolean retainRemote){
+		Map<String,Status> merged=new LinkedHashMap<>();
+		for(Status status:fresh) merged.put(status.id,status);
+		for(Status status:data){
+			if(!isNBWRemoteItem(status) || retainRemote) merged.putIfAbsent(status.id,status);
+		}
+		ArrayList<Status> ordered=new ArrayList<>(merged.values());
+		// Stable sort keeps a server page's order for equal timestamps.
+		ordered.sort((left,right)->right.createdAt.compareTo(left.createdAt));
+		Map<String,List<StatusDisplayItem>> existing=new LinkedHashMap<>();
+		for(StatusDisplayItem item:displayItems) existing.computeIfAbsent(item.parentID,ignored->new ArrayList<>()).add(item);
+		Set<Status> retained=new HashSet<>(data);
+		data.clear(); data.addAll(ordered);
+		// The new head supplies the cursor. Buffered rows belonged to the previous page chain.
+		preloadedData.clear();
+		knownStatuses.entrySet().removeIf(entry->entry.getValue().containsNBWRemoteContent() && !merged.containsKey(entry.getKey()));
+		maxID=cursor;
+		ArrayList<StatusDisplayItem> rows=new ArrayList<>();
+		for(Status status:ordered){
+			List<StatusDisplayItem> old=retained.contains(status) ? existing.get(status.id) : null;
+			if(old!=null) rows.addAll(old);
+			else{
+				addAccountToKnown(status);
+				postprocessNewlyLoadedStatuses(List.of(status));
+				List<StatusDisplayItem> built=buildDisplayItems(status);
+				populateNestedQuotes(built);
+				rows.addAll(built);
+			}
+		}
+		displayItems.clear(); displayItems.addAll(rows);
+		preloadingFailed=false;
+		if(footerError!=null) footerError.setVisibility(View.GONE);
+		// No rows are appended here; let AppKit release its in-flight/preload bookkeeping and update views.
+		onDataLoaded(List.of(),maxID!=null);
+	}
+
+	private void resetHomePagination(){
+		// AppKit may have a deferred preload against the previous cursor. Keep the displayed list.
+		preloader=new Preloader<>(this,itemsPerPage);
+		preloader.getData().addAll(data);
+		data=preloader.getData(); preloadedData=preloader.getPreloadedData();
+		preloader.setFooterViews(footerProgress,footerError);
+		if(footerError!=null) footerError.setVisibility(View.GONE);
+		preloadingFailed=false;
+	}
+
+	private void recoverExpiredCursor(){
+		// Discard the expired cursor before issuing exactly one latest-page read. A
+		// failure of that read stays terminal until the user refreshes again.
+		if(cursorRecovering) return;
+		maxID=null;
+		cancelLoading(true);
+		resetHomePagination();
+		cursorRecovering=true;
+		checkingNewPosts=true;
+		dataLoading=true;
+		updateHomeRefreshIndicator();
+		long generation=homeGeneration;
+		GetAllTimeline request=new GetAllTimeline(null,itemsPerPage*2);
+		currentRequest=request;
+		request.setCallback(new Callback<>(){
+			@Override public void onSuccess(List<Status> result){
+				if(currentRequest!=request || !acceptsHomeResponse(generation) || list==null) return;
+				HomeScrollAnchor anchor=captureHomeScrollAnchor();
+				ArrayList<Status> fresh=new ArrayList<>(result);
+				GetAllTimeline.NBWSource source=applyNBWSource(request,fresh,true);
+				homeSession.filterStatuses(fresh,getFilterContext());
+				// Never resurrect an old NBW row absent from an authoritative recovery head.
+				mergeHomeRows(fresh,request.getNextMaxID(),source==GetAllTimeline.NBWSource.DEGRADED && retainDisplayedNBW());
+				if(anchor!=null) restoreHomeScrollAnchor(anchor);
+				cursorRecovering=false;
+				lastAutomaticHomeReadAt=SystemClock.elapsedRealtime();
+				finishNewPostsCheck();
+			}
+			@Override public void onError(ErrorResponse error){
+				if(currentRequest!=request || !acceptsHomeResponse(generation) || list==null) return;
+				cursorRecovering=false;
+				finishNewPostsCheck();
+				if(isHomeAuthorizationError(error)) HomeTimelineFragment.this.onError(error);
+				else if(request.getNBWSource()==GetAllTimeline.NBWSource.DEGRADED) showNBWDegraded();
+				else if(getActivity()!=null) error.showToast(getActivity());
+			}
+		}).exec(accountID);
+	}
+
+	@Override protected boolean shouldAutomaticallyTranslateVisibleContent(){ return !showingHomeHistory && !nbwFeedDegraded; }
+	@Override protected boolean shouldFetchMissingNestedQuotes(){ return !showingHomeHistory && !nbwFeedDegraded; }
+	@Override public void onItemClick(String id,boolean quote){
+		Status status=nbwFeedDegraded ? getStatusByID(id) : null;
+		if(status!=null && isNBWRemoteItem(status)) return;
+		super.onItemClick(id,quote);
+	}
+	@Override public void openPhotoViewer(String parentID,Status status,int attachmentIndex,org.joinmastodon.android.ui.displayitems.MediaGridStatusDisplayItem.Holder holder){
+		if(nbwFeedDegraded && isNBWRemoteItem(status)) return;
+		super.openPhotoViewer(parentID,status,attachmentIndex,holder);
+	}
 	@Override protected void loadRelationships(Set<String> ids){ if(!showingHomeHistory) super.loadRelationships(ids); }
 	@Override public boolean isDataLoading(){ return homeHeadInFlight || showingHomeHistory || super.isDataLoading(); }
 	@Override public void onError(ErrorResponse error){
-		if(listMode==ListMode.FOLLOWING && error instanceof MastodonErrorResponse response && (response.httpStatus==401 || response.httpStatus==403)){
+		if(listMode==ListMode.FOLLOWING && isHomeAuthorizationError(error)){
 			cancelLoading();
+			resetNBWDisplay();
 			if(homeCache!=null) homeCache.invalidateHomeTimelineSnapshot();
 			showingHomeHistory=false;
 			if(list!=null) replaceHomeHead(List.of(), null, false);
@@ -703,14 +973,22 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 		}
 		super.onError(error);
 	}
-	@Override public void onScrolledToLastItem(){ if(!homeHeadInFlight && !showingHomeHistory) super.onScrolledToLastItem(); }
-	@Override public void loadData(int offset, int count){ if(!homeHeadInFlight && !showingHomeHistory) super.loadData(offset, count); }
+	@Override public void onScrolledToLastItem(){
+		if(!homeHeadInFlight && !showingHomeHistory && !checkingNewPosts) super.onScrolledToLastItem();
+	}
+	@Override public void loadData(int offset, int count){
+		if(!homeHeadInFlight && !showingHomeHistory && !checkingNewPosts && currentRequest==null) super.loadData(offset,count);
+	}
 	@Override protected void showProgress(){
 		if(listMode==ListMode.FOLLOWING && !data.isEmpty()) showHomeContentImmediately();
 		else super.showProgress();
+		updateHomeLoadingPresentation();
 	}
 
 	@Override protected void onContentAccessClosed(){
+		startupFrame=null;
+		updateHomeLoadingPresentation();
+		resetNBWDisplay();
 		showingHomeHistory=false; homeHistoryAttempted=false; homeLease=null; maxID=null; lists=List.of();
 	}
 
@@ -729,10 +1007,12 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 		homeHistoryPending=false;
 		homeErrorWaitingForHistory=null;
 		checkingNewPosts=false;
+		cursorRecovering=false;
 		listRefreshInFlight=false;
 		pendingHomeDelivery=null;
 		super.cancelLoading();
 		dataLoading=false;
+		updateHomeLoadingPresentation();
 		if(keepRefreshIndicator) refreshing=false;
 		else refreshDone();
 	}
@@ -740,23 +1020,39 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 	@Override
 	protected void doLoadData(int offset, int count){
 		if(!contentAccessOpen()){ cancelLoading(); return; }
-		if(listMode==ListMode.FOLLOWING && offset==0){ startHomeHead(count, true); return; }
+		if(listMode==ListMode.FOLLOWING && offset==0){ startHomeHead(count,true); return; }
 		if(listMode==ListMode.FOLLOWING && (homeHeadInFlight || showingHomeHistory)) return;
 		switch(listMode){
 			case FOLLOWING -> {
+				if(maxID==null){ onDataLoaded(List.of(),false); return; }
 				long generation=homeGeneration;
-				GetAllTimeline req=new GetAllTimeline(maxID, count);
+				String sentCursor=maxID;
+				GetAllTimeline req=new GetAllTimeline(sentCursor,count);
 				currentRequest=req;
 				req.setCallback(new Callback<>(){
 					@Override public void onSuccess(List<Status> result){
-						if(!acceptsHomeResponse(generation) || list==null) return;
-						maxID=req.getNextMaxID();
+						if(currentRequest!=req || !acceptsHomeResponse(generation) || list==null) return;
 						ArrayList<Status> filtered=new ArrayList<>(result);
-						homeSession.filterStatuses(filtered, getFilterContext());
-						onDataLoaded(filtered, maxID!=null);
+						GetAllTimeline.NBWSource source=applyNBWSource(req,filtered,false);
+						// A local continuation may advance while NBW is down. Resume NBW from a
+						// new authoritative head rather than skipping unseen NBW on an older page.
+						boolean needsHead=nbwFeedDegraded && source==GetAllTimeline.NBWSource.NORMAL
+								&& filtered.removeIf(HomeTimelineFragment.this::isNBWRemoteItem);
+						homeSession.filterStatuses(filtered,getFilterContext());
+						Set<String> known=new HashSet<>();
+						for(Status status:data) known.add(status.id);
+						for(Status status:preloadedData) known.add(status.id);
+						filtered.removeIf(status->!known.add(status.id));
+						maxID=needsHead || Objects.equals(sentCursor,req.getNextMaxID()) ? null : req.getNextMaxID();
+						onDataLoaded(filtered,maxID!=null);
 					}
 					@Override public void onError(ErrorResponse error){
-						if(acceptsHomeResponse(generation) && list!=null) HomeTimelineFragment.this.onError(error);
+						if(currentRequest!=req || !acceptsHomeResponse(generation) || list==null) return;
+						if(error instanceof GetAllTimeline.CursorResetError) recoverExpiredCursor();
+						else{
+							if(req.getNBWSource()==GetAllTimeline.NBWSource.DEGRADED) showNBWDegraded();
+							HomeTimelineFragment.this.onError(error);
+						}
 					}
 				}).exec(accountID);
 			}
@@ -797,6 +1093,11 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 		super.onViewCreated(view, savedInstanceState);
 //		fab=view.findViewById(R.id.fab);
 //		fab.setOnClickListener(this::onFabClick);
+		nbwUnavailableNotice=view.findViewById(R.id.nbw_unavailable_notice);
+		homeSkeleton=view.findViewById(R.id.home_loading_skeleton);
+		homeLoadingSpinner=view.findViewById(R.id.home_loading_spinner);
+		updateHomeLoadingPresentation();
+		updateNBWUnavailableNotice();
 		newPostsBtn=view.findViewById(R.id.new_posts_btn);
 		newPostsBtn.setOnClickListener(this::onNewPostsBtnClick);
 		newPostsBtnWrap=view.findViewById(R.id.new_posts_btn_wrap);
@@ -815,37 +1116,15 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 		}
 		newPostsBtnWrap.setOnHideButtonListener(this::hideNewPostsButton);
 		updateToolbarLogo();
+		homeGaps=new HomeTimelineGaps();
+		list.addOnScrollListener(homeGaps);
+		list.addOnChildAttachStateChangeListener(homeGaps);
+		scrollTrace=new HomeScrollTrace(list);
+		scrollTrace.setActive(isResumed() && !isHidden());
 		list.addOnScrollListener(new RecyclerView.OnScrollListener(){
-			private HashSet<GapStatusDisplayItem> gaps=new HashSet<>();
-
-			@Override
-			public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy){
-				if(newPostsBtnShown && list.getChildAdapterPosition(list.getChildAt(0))<=getMainAdapterOffset()){
-					hideNewPostsButton();
-				}
-				for(StatusDisplayItem item:displayItems){
-					if(item instanceof GapStatusDisplayItem gap){
-						gaps.add(gap);
-					}
-				}
-				if(gaps.isEmpty())
-					return;
-				for(int i=0;i<list.getChildCount();i++){
-					View child=list.getChildAt(i);
-					if(list.getChildViewHolder(child) instanceof GapStatusDisplayItem.Holder holder){
-						GapStatusDisplayItem gap=holder.getItem();
-						if(!gap.visible){
-							gap.visible=true;
-							gap.enteredFromTop=child.getTop()<list.getHeight()/2;
-							holder.text.setText(gap.enteredFromTop ? R.string.load_missing_posts_above : R.string.load_missing_posts_below);
-						}
-						gaps.remove(gap);
-					}
-				}
-				for(GapStatusDisplayItem gap:gaps){
-					gap.visible=false;
-				}
-				gaps.clear();
+			@Override public void onScrolled(@NonNull RecyclerView recyclerView,int dx,int dy){
+				View first=list.getChildAt(0);
+				if(newPostsBtnShown && first!=null && list.getChildAdapterPosition(first)<=getMainAdapterOffset()) hideNewPostsButton();
 			}
 		});
 		View bottomOverlays=view.findViewById(R.id.bottom_overlays);
@@ -924,9 +1203,29 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 		updateToolbarLogo();
 	}
 
+	@Override public void onResume(){
+		super.onResume();
+		if(scrollTrace!=null) scrollTrace.setActive(!isHidden());
+		updateHomeLoadingPresentation();
+	}
+
+	@Override public void onPause(){
+		if(scrollTrace!=null) scrollTrace.setActive(false);
+		homeSkeletonExposed=false;
+		if(homeSkeleton!=null) homeSkeleton.setPresentation(homeSkeleton.getVisibility()==View.VISIBLE,false);
+		super.onPause();
+	}
+
+	@Override public void onClearItems(){
+		if(homeGaps!=null) homeGaps.reset();
+		super.onClearItems();
+	}
+
 	@Override
 	protected void onShown(){
 		super.onShown();
+		if(scrollTrace!=null) scrollTrace.setActive(isResumed());
+		updateHomeLoadingPresentation();
 		if(!getArguments().getBoolean("noAutoLoad")){
 			if(homeRecoveryGeneration>=0){ scheduleHomeRoutingRecovery(); return; }
 			if(showingHomeHistory && !homeHeadInFlight){ startHomeHead(itemsPerPage*2, false); return; }
@@ -940,6 +1239,10 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 
 	@Override
 	protected void onHidden(){
+		if(scrollTrace!=null) scrollTrace.setActive(false);
+		if(homeGaps!=null) homeGaps.reset();
+		homeSkeletonExposed=false;
+		if(homeSkeleton!=null) homeSkeleton.setPresentation(homeSkeleton.getVisibility()==View.VISIBLE,false);
 		super.onHidden();
 		if(!showingHomeHistory && !homeHeadInFlight && !data.isEmpty() && list!=null && list.getChildCount()>0 && !displayItems.isEmpty() && listMode==ListMode.FOLLOWING){
 			String topPostID=displayItems.get(Math.max(0, list.getChildAdapterPosition(list.getChildAt(0))-getMainAdapterOffset())).parentID;
@@ -979,9 +1282,11 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 	private void loadNewPosts(){
 		if(!contentAccessOpen() || homeHeadInFlight || homeRecoveryGeneration>=0 || showingHomeHistory || dataLoading) return;
 		if(listMode==ListMode.FOLLOWING){
+			expireNBWDisplay();
 			long now=SystemClock.elapsedRealtime();
 			if(lastAutomaticHomeReadAt>=0 && now-lastAutomaticHomeReadAt<HOME_REVALIDATE_INTERVAL_MS) return;
 			lastAutomaticHomeReadAt=now;
+			if(nbwFeedDegraded){ startHomeHead(itemsPerPage*2,false); return; }
 		}
 		dataLoading=true;
 		checkingNewPosts=listMode==ListMode.FOLLOWING;
@@ -1191,8 +1496,8 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 						gap.loading=false;
 						Activity a=getActivity();
 						if(a!=null){
-							error.showToast(a);
-							int gapPos=displayItems.indexOf(gap);
+						if(!(error instanceof GetAllTimeline.CursorResetError)) error.showToast(a);
+						int gapPos=displayItems.indexOf(gap);
 							if(gapPos>=0)
 								adapter.notifyItemChanged(gapPos);
 						}
@@ -1214,8 +1519,38 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 		});
 		req.setCallback(new Callback<>(){
 			private boolean current(){ return requestedMode==listMode && list!=null && (requestedMode!=ListMode.FOLLOWING || acceptsHomeResponse(generation)); }
-			@Override public void onSuccess(List<Status> result){ if(current()) callback.onSuccess(result); }
-			@Override public void onError(ErrorResponse error){ if(current()) callback.onError(error); }
+			@Override public void onSuccess(List<Status> result){
+				if(currentRequest!=req || !current()) return;
+				if(req instanceof GetAllTimeline mixed){
+					ArrayList<Status> fresh=new ArrayList<>(result);
+					GetAllTimeline.NBWSource source=applyNBWSource(mixed,fresh,false);
+					if(source!=GetAllTimeline.NBWSource.NORMAL){
+						if(checkingNewPosts){
+							HomeScrollAnchor anchor=captureHomeScrollAnchor();
+							homeSession.filterStatuses(fresh,getFilterContext());
+							mergeHomeRows(fresh,mixed.getNextMaxID(),retainDisplayedNBW());
+							if(anchor!=null) restoreHomeScrollAnchor(anchor);
+							finishNewPostsCheck();
+						}else callback.onError(new MastodonErrorResponse(getString(R.string.nbw_timeline_temporarily_unavailable),503,null));
+						return;
+					}
+					result=fresh;
+				}
+				callback.onSuccess(result);
+			}
+			@Override public void onError(ErrorResponse error){
+				if(currentRequest!=req || !current()) return;
+				if(req instanceof GetAllTimeline mixed){
+					if(error instanceof GetAllTimeline.CursorResetError && maxID!=null){
+						callback.onError(error);
+						recoverExpiredCursor();
+						return;
+					}
+					if(isHomeAuthorizationError(error)){ HomeTimelineFragment.this.onError(error); return; }
+					if(mixed.getNBWSource()==GetAllTimeline.NBWSource.DEGRADED) showNBWDegraded();
+				}
+				callback.onError(error);
+			}
 		}).exec(accountID);
 	}
 
@@ -1377,6 +1712,19 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 	@Override
 	public void onDestroyView(){
 		cancelLoading();
+		if(nbwFeedDegraded) pruneNBWRemoteItems();
+		resetNBWDisplay();
+		nbwUnavailableNotice=null;
+		if(homeSkeleton!=null) homeSkeleton.setPresentation(false,false);
+		homeSkeleton=null;
+		homeLoadingSpinner=null;
+		if(scrollTrace!=null){ scrollTrace.dispose(); scrollTrace=null; }
+		if(homeGaps!=null){
+			homeGaps.reset();
+			list.removeOnScrollListener(homeGaps);
+			list.removeOnChildAttachStateChangeListener(homeGaps);
+			homeGaps=null;
+		}
 		homeViewDestroyed=true;
 		stopObservingHomeRefreshGeometry();
 		if(refreshLayout!=null) refreshLayout.removeOnAttachStateChangeListener(homeRefreshAttachment);
@@ -1428,6 +1776,7 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 
 	@Override
 	public void reload(){
+		resetNBWDisplay();
 		cancelLoading();
 		if(listMode==ListMode.FOLLOWING){
 			startHomeHead(itemsPerPage*2, false);
@@ -1448,28 +1797,21 @@ public class HomeTimelineFragment extends StatusListFragment implements ToolbarD
 	}
 
 	@Override
-	protected ListImageLoaderAdapter getImageLoaderAdapter(){
-		ListImageLoaderAdapter delegate=super.getImageLoaderAdapter();
-		if(delegate==null) return null;
-		return new ListImageLoaderAdapter(){
-			@Override public int getCount(){ return delegate.getCount(); }
-			@Override public int getImageCountForItem(int position){ return delegate.getImageCountForItem(position); }
-			@Override public ImageLoaderRequest getImageRequest(int position, int image){
-				ImageLoaderRequest request=delegate.getImageRequest(position, image);
-				if(!showingHomeHistory || request==null) return request;
-				return org.joinmastodon.android.ui.utils.ContentMediaImageDownloader.cacheOnly(request, homeSession);
-			}
-			@Override public void imageLoaded(int position, int image, android.graphics.drawable.Drawable drawable){
-				if(!showingHomeHistory || isHomeIdentityCurrent()) delegate.imageLoaded(position, image, drawable);
-			}
-			@Override public void imageLoadingFailed(int position, int image, Throwable error){ delegate.imageLoadingFailed(position, image, error); }
-		};
-	}
-
-	@Override
 	protected RecyclerView.Adapter getAdapter(){
 		mergeAdapter=new MergeRecyclerAdapter();
-		mergeAdapter.addAdapter(super.getAdapter());
+		// AppKit 1.4.8 loads through the RecyclerView's adapter, including prefetch and retry.
+		adapter=new DisplayItemsAdapter(){
+			@Override public ImageLoaderRequest getImageRequest(int position, int image){
+				Status row=knownStatuses.get(displayItems.get(position).parentID);
+				boolean held=nbwFeedDegraded && row!=null && isNBWRemoteItem(row);
+				if(held && !retainDisplayedNBW()) return null;
+				ImageLoaderRequest request=super.getImageRequest(position,image);
+				return showingHomeHistory || held
+						? org.joinmastodon.android.ui.utils.ContentMediaImageDownloader.cacheOnly(request,homeSession)
+						: request;
+			}
+		};
+		mergeAdapter.addAdapter(adapter);
 		return mergeAdapter;
 	}
 

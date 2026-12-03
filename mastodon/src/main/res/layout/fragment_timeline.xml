@@ -21,6 +21,22 @@
 			android:layout_height="match_parent"
 			android:id="@+id/empty"/>
 
+		<TextView
+			android:id="@+id/nbw_unavailable_notice"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:layout_gravity="top|center_horizontal"
+			android:layout_marginTop="56dp"
+			android:layout_marginHorizontal="16dp"
+			android:accessibilityLiveRegion="polite"
+			android:paddingHorizontal="14dp"
+			android:paddingVertical="7dp"
+			android:background="@drawable/nbw_unavailable_banner_background"
+			android:text="@string/nbw_timeline_temporarily_unavailable"
+			android:textColor="?attr/colorM3OnSurfaceVariant"
+			android:textAppearance="@style/m3_label_medium"
+			android:visibility="gone"/>
+
 		<FrameLayout
 			android:id="@+id/bottom_overlays"
 			android:layout_width="match_parent"

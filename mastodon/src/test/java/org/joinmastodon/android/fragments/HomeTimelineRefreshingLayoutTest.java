@@ -379,6 +379,21 @@ public class HomeTimelineRefreshingLayoutTest{
         assertEquals(firstBounds,bounds(rows().getChildAt(0)));
     }
 
+    @Test public void switchingLiquidToolbarDoesNotShowTheClassicLogoUntilClassicReturns() throws Exception{
+        open(true);
+        View logo=toolbar().findViewById(R.id.home_brand_logo);
+        assertNotNull(logo); assertTrue(logo.isShown());
+        glass=new HomeLiquidToolbarController(activity,home::onLiquidTimelineSelected,home::onLiquidNewPosts,home::onLiquidCompose,home::onLiquidMenuItem);
+        ViewGroup host=(ViewGroup)home.getView().getParent();
+        host.addView(glass.getView(),new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT));
+        GlobalUserPreferences.useIosLiquidNavigation=true;
+        home.setLiquidToolbarController(glass); settle(12);
+        assertTrue(home.hasVisibleLiquidToolbar()); assertFalse(logo.isShown());
+        host.removeView(glass.getView());
+        home.setLiquidToolbarController(null); settle(12);
+        assertSame(logo,toolbar().findViewById(R.id.home_brand_logo)); assertTrue(logo.isShown());
+    }
+
     @Test public void tooShortViewportHidesOnlyTheCircleUntilItFitsAgain() throws Exception{
         open(true);
         assertSafe(0,bounds(toolbar()));

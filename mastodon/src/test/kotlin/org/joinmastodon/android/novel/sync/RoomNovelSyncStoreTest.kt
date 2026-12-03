@@ -2,7 +2,9 @@ package org.joinmastodon.android.novel.sync
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.joinmastodon.reader.data.BookmarkEntity
 import org.joinmastodon.reader.data.NovelBookEntity
 import org.joinmastodon.reader.data.NovelChapterEntity
@@ -11,6 +13,7 @@ import org.joinmastodon.reader.data.NovelProgressEntity
 import org.joinmastodon.reader.data.NovelSyncOutboxEntity
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,7 +49,40 @@ class RoomNovelSyncStoreTest {
 		assertEquals(200L, database.bookmarkDao().get(accountId, "bookmark-1")?.deletedAt)
 	}
 
-	@Test fun markPushedAppliesAuthoritativeRemoteBeforeDeletingOutbox() = runBlocking {
+	@Test fun outboxProbeIsAccountScopedAndIgnoresNonPendingRows() = runBlocking {
+		val dao = database.syncDao()
+		val failed = NovelSyncOutboxEntity("progress:failed", accountId, "progress", "failed", "book-1", "remote-1", "{}", 100, null, state = "failed")
+		dao.enqueue(failed)
+		dao.enqueue(failed.copy(identity = "progress:other", itemId = "other", accountId = "another-account", state = "pending"))
+		assertFalse(withContext(Dispatchers.IO) { dao.hasPending(accountId) })
+		dao.enqueue(failed.copy(state = "pending", deletedAt = 101L))
+		assertTrue(withContext(Dispatchers.IO) { dao.hasPending(accountId) })
+	}
+
+	@Test fun oldAcknowledgementDoesNotDeleteOrOverwriteReplacementEvenAtSameTimestamp() = runBlocking {
+		val book = book("book-1", "remote-1")
+		database.novelBookDao().upsert(book)
+		val sent = LocalSyncChange("progress-1", "progress", book.id, "remote-1", "{\"position\":1}", 200, null, 0)
+		val replacement = sent.copy(payload = "{\"position\":9}")
+		store.enqueue(sent)
+		store.enqueue(replacement)
+		database.syncDao().upsertProgress(NovelProgressEntity(sent.itemId, accountId, book.id, replacement.payload, 200, null))
+
+		store.markPushed(sent, remote("progress", sent.itemId, sent.payload, 200, null))
+
+		assertEquals(listOf(replacement), store.pendingChanges())
+		assertEquals(replacement.payload, database.syncDao().progress(accountId, sent.itemId)?.payload)
+	}
+
+	@Test fun sessionOrLockRevocationDuringTransactionRollsBackCheckpoint() = runBlocking {
+		var checks = 0
+		val guardedStore = RoomNovelSyncStore(accountId, database) { check(checks++ == 0) }
+		val result = runCatching { guardedStore.applyPage(emptyList(), "must-not-commit") }
+		assertTrue(result.exceptionOrNull() is IllegalStateException)
+		assertNull(store.checkpoint())
+	}
+
+	@Test fun markPushedAppliesAuthoritativeRemoteAndClearsMatchingOutbox() = runBlocking {
 		val book = book("book-1", "remote-1")
 		database.novelBookDao().upsert(book)
 		val change = LocalSyncChange("progress-1", "progress", book.id, "remote-1", "{\"position\":1}", 100, null, 0)

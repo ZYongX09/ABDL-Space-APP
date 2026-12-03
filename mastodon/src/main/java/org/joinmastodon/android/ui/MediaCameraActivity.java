@@ -24,6 +24,7 @@ import android.widget.VideoView;
 import org.joinmastodon.android.R;
 import org.joinmastodon.android.ui.media.MediaCameraContract;
 import org.joinmastodon.android.ui.media.MediaCameraController;
+import org.joinmastodon.android.ui.navigation.ActivityBackAction;
 import org.joinmastodon.android.ui.utils.UiUtils;
 import org.joinmastodon.android.ui.views.MediaCameraShutterView;
 
@@ -57,6 +58,7 @@ public class MediaCameraActivity extends Activity implements MediaCameraControll
 	private File pendingCertificationPhoto;
 	private int bottomInset;
 	private boolean requirementsCollapsed;
+	private Runnable unregisterBack;
 	private final Runnable certificationTick=new Runnable(){
 		@Override public void run(){
 			if(certification==null || isFinishing()) return;
@@ -201,6 +203,7 @@ public class MediaCameraActivity extends Activity implements MediaCameraControll
 			@Override public void onScaleEnd(ScaleGestureDetector detector){ preview.postDelayed(()->scaling=false, 80); }
 		});
 		preview.setOnTouchListener((view, event)->handlePreviewTouch(event));
+		unregisterBack=ActivityBackAction.register(this, this::handleBack);
 
 		if(savedInstanceState!=null){
 			String path=savedInstanceState.getString(STATE_REVIEW_FILE);
@@ -501,6 +504,7 @@ public class MediaCameraActivity extends Activity implements MediaCameraControll
 	}
 
 	@Override protected void onDestroy(){
+		if(unregisterBack!=null) unregisterBack.run();
 		if(certificationTimer!=null) certificationTimer.removeCallbacks(certificationTick);
 		recordingTimer.removeCallbacks(recordingTick);
 		controller.close();

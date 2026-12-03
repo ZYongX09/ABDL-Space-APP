@@ -1,10 +1,10 @@
 package org.joinmastodon.android;
 
 import android.annotation.SuppressLint;
+import android.app.ActivityManager;
 import android.app.Application;
 import android.content.Context;
 import android.content.res.Configuration;
-import android.app.ActivityManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -20,6 +20,14 @@ import org.joinmastodon.android.novel.upload.NovelUploadWorker;
 import org.joinmastodon.android.novel.sync.NovelSyncWorker;
 import org.joinmastodon.android.ui.utils.UiUtils;
 
+import java.io.BufferedInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
 import cn.jiguang.api.utils.JCollectionAuth;
 import cn.jpush.android.api.JPushInterface;
 import me.grishka.appkit.imageloader.ImageCache;
@@ -28,6 +36,7 @@ import me.grishka.appkit.utils.V;
 
 public class MastodonApp extends Application{
 	private static final String TAG = "MastodonApp";
+	private static final File PROCESS_CMDLINE=new File("/proc/self/cmdline");
 
 	@SuppressLint("StaticFieldLeak") // it's not a leak
 	public static Context context;
@@ -46,7 +55,7 @@ public class MastodonApp extends Application{
 		org.joinmastodon.android.ui.utils.AppLanguageManager.install(this);
 		context=getApplicationContext();
 		org.joinmastodon.android.api.ServiceResourcePause.install(this);
-		String processName=getCurrentProcessName();
+		String processName=getCurrentProcessName(this);
 		if(BuildConfig.DEBUG && getPackageName().equals(processName)){
 			WebView.setWebContentsDebuggingEnabled(true);
 		}
@@ -77,9 +86,11 @@ public class MastodonApp extends Application{
 		startupHandler.postDelayed(this::initPush,firstFrame ? 350 : 0);
 		startupHandler.postDelayed(()->{
 			NovelAccountCleanupWorker.enqueuePending(context);
-			for(AccountSession session:AccountSessionManager.getInstance().getLoggedInAccounts()){
+			AccountSessionManager accounts=AccountSessionManager.getInstance();
+			List<AccountSession> sessions=accounts.getLoggedInAccounts();
+			NovelSyncWorker.enqueueOnStartup(context,accounts.getLastActiveAccount(),sessions);
+			for(AccountSession session:sessions){
 				NovelUploadWorker.enqueuePending(context,session.getID());
-				NovelSyncWorker.enqueue(context,session.getID());
 			}
 		},firstFrame ? 1100 : 750);
 	}
@@ -118,16 +129,39 @@ public class MastodonApp extends Application{
 		return packageName.equals(processName);
 	}
 
-	private String getCurrentProcessName(){
-		if(Build.VERSION.SDK_INT>=28) return Application.getProcessName();
-		ActivityManager manager=getSystemService(ActivityManager.class);
-		if(manager==null)
-			return null;
-		for(ActivityManager.RunningAppProcessInfo process:manager.getRunningAppProcesses()){
-			if(process.pid==Process.myPid())
-				return process.processName;
+	public static String getCurrentProcessName(Context context){
+		return getCurrentProcessName(context, PROCESS_CMDLINE);
+	}
+
+	static String getCurrentProcessName(Context context, File cmdlineFile){
+		if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.P){
+			String name=Application.getProcessName();
+			if(name!=null) return name;
 		}
-		return null;
+		ActivityManager manager=context.getSystemService(ActivityManager.class);
+		List<ActivityManager.RunningAppProcessInfo> processes=manager==null ? null : manager.getRunningAppProcesses();
+		if(processes!=null){
+			int pid=Process.myPid();
+			for(ActivityManager.RunningAppProcessInfo process:processes){
+				if(process.pid==pid && process.processName!=null && !process.processName.isEmpty())
+					return process.processName;
+			}
+		}
+		if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.P) return null;
+
+		// On O/O_MR1 an incomplete ActivityManager list does not identify this process.
+		// Use argv[0] from our own process; a missing or truncated value is still unknown.
+		try(InputStream cmdline=new BufferedInputStream(new FileInputStream(cmdlineFile))){
+			byte[] name=new byte[256];
+			int length=0, value;
+			while((value=cmdline.read())>0){
+				if(length==name.length) return null;
+				name[length++]=(byte)value;
+			}
+			return value==0 && length>0 ? new String(name, 0, length, StandardCharsets.UTF_8) : null;
+		}catch(IOException | SecurityException ignored){
+			return null;
+		}
 	}
 
 	@Override

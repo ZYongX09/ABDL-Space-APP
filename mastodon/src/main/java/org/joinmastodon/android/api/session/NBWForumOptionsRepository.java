@@ -1,15 +1,19 @@
 package org.joinmastodon.android.api.session;
 
-import org.joinmastodon.android.api.MastodonAPIRequest;
+import android.os.Handler;
+import android.os.Looper;
+
+import org.joinmastodon.android.api.MastodonErrorResponse;
 import org.joinmastodon.android.api.requests.nbw.NBWAppRequest;
 import org.joinmastodon.android.model.NBWCapabilities;
-import org.joinmastodon.android.model.NBWForumOptions;
 import org.joinmastodon.android.model.NBWEndpoints;
+import org.joinmastodon.android.model.NBWForumOptions;
 import org.joinmastodon.android.model.NBWSelection;
 import org.joinmastodon.android.ui.utils.UiUtils;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -20,9 +24,14 @@ import me.grishka.appkit.api.ErrorResponse;
 /** Session-owned, account-scoped single flight. Opening an editor only observes this snapshot. */
 public final class NBWForumOptionsRepository{
 	public static final long TTL_MS=30*1000L;
+	public static final long DISPLAY_GRACE_MS=120*1000L;
 	public enum State{ LOADING, READY, STALE, UNAVAILABLE, LOCAL_ONLY }
 	public interface Cancelable{ void cancel(); }
-	public interface Result<T>{ void success(T value); void failure(); }
+	public interface Result<T>{
+		void success(T value);
+		void failure(ErrorResponse error);
+		default void failure(){ failure(null); }
+	}
 	public interface Transport{
 		Cancelable capabilities(Result<NBWCapabilities> result);
 		Cancelable options(Result<NBWForumOptions> result);
@@ -35,14 +44,17 @@ public final class NBWForumOptionsRepository{
 		public final NBWForumOptions options;
 		public final NBWSelection selection;
 		public final NBWEndpoints endpoints;
-		public final boolean consentSaving, endpointsFresh;
+		public final boolean consentSaving, endpointsFresh, canDisplayRemote, explicitlyDisabled;
 		public final long generation;
-		Snapshot(State state, NBWCapabilities capabilities, NBWForumOptions options, NBWSelection selection, boolean consentSaving, long generation, NBWEndpoints endpoints, boolean endpointsFresh){
+		private final boolean capabilityFresh;
+		Snapshot(State state, NBWCapabilities capabilities, NBWForumOptions options, NBWSelection selection, boolean consentSaving, long generation,
+				 NBWEndpoints endpoints, boolean endpointsFresh, boolean capabilityFresh, boolean canDisplayRemote, boolean explicitlyDisabled){
 			this.state=state; this.capabilities=capabilities; this.options=options; this.selection=selection; this.consentSaving=consentSaving; this.generation=generation;
-			this.endpoints=endpoints; this.endpointsFresh=endpointsFresh;
+			this.endpoints=endpoints; this.endpointsFresh=endpointsFresh; this.capabilityFresh=capabilityFresh;
+			this.canDisplayRemote=canDisplayRemote; this.explicitlyDisabled=explicitlyDisabled;
 		}
-		public boolean canRead(){ return endpointsFresh && endpoints!=null && endpoints.canRead() && capabilities!=null && capabilities.canRead(); }
-		public boolean canWrite(){ return endpointsFresh && endpoints!=null && endpoints.canWrite() && capabilities!=null && capabilities.canWrite(); }
+		public boolean canRead(){ return !explicitlyDisabled && endpointsFresh && endpoints!=null && endpoints.canRead() && capabilityFresh && capabilities.canRead(); }
+		public boolean canWrite(){ return canRead() && endpoints.canWrite() && capabilities.canWrite(); }
 		public boolean hasFallbackConsent(){ return capabilities!=null && Boolean.TRUE.equals(capabilities.fallback.consented); }
 	}
 
@@ -52,7 +64,9 @@ public final class NBWForumOptionsRepository{
 	private final Runnable invalidateRemote;
 	private final Consumer<Runnable> dispatch;
 	private final NBWEndpointsRepository endpointRepository;
-	private NBWForumOptionsRepository.Cancelable endpointSubscription;
+	private final Handler handler=new Handler(Looper.getMainLooper());
+	private final Runnable permissionDeadline=()->{ synchronized(this){ publish(); } };
+	private Cancelable endpointSubscription;
 	private NBWEndpoints endpoints;
 	private long endpointGeneration=-1;
 	private final Set<Consumer<Snapshot>> observers=new HashSet<>();
@@ -62,8 +76,8 @@ public final class NBWForumOptionsRepository{
 	private NBWForumOptions options;
 	private NBWSelection selection;
 	private Cancelable capabilityCall, optionsCall, consentCall;
-	private boolean capabilityLoading, optionsLoading, consentSaving, active;
-	private long generation=1, lastAttempt=-TTL_MS, lastOptions=-TTL_MS;
+	private boolean capabilityLoading, optionsLoading, consentSaving, active, capabilityUnavailable, explicitlyDisabled;
+	private long generation=1, remoteEpoch=1, lastAttempt=-TTL_MS, lastOptions=-TTL_MS, lastConfirmedReadAt=-1;
 
 	public NBWForumOptionsRepository(Transport transport, LongSupplier clock, SelectionStore store, Runnable invalidateRemote, Consumer<Runnable> dispatch){
 		this(transport,clock,store,invalidateRemote,dispatch,NBWEndpointsRepository.getInstance());
@@ -78,7 +92,7 @@ public final class NBWForumOptionsRepository{
 			private <T> Cancelable send(NBWAppRequest<T> request, Result<T> result){
 				request.setCallback(new Callback<>(){
 					@Override public void onSuccess(T value){ result.success(value); }
-					@Override public void onError(ErrorResponse error){ result.failure(); }
+					@Override public void onError(ErrorResponse error){ result.failure(error); }
 				}).exec(session.getID());
 				return request::cancel;
 			}
@@ -99,19 +113,33 @@ public final class NBWForumOptionsRepository{
 	}
 
 	public synchronized Snapshot getSnapshot(){
-		NBWEndpointsRepository.Snapshot routing=endpointRepository.getSnapshot();
-		return new Snapshot(state, capabilities, options, selection, consentSaving, generation, endpoints,
-				active && routing.fresh && routing.generation==endpointGeneration && java.util.Objects.equals(endpoints,routing.endpoints));
+		var routing=endpointRepository.getSnapshot();
+		boolean current=active && routing.generation==endpointGeneration && Objects.equals(endpoints,routing.endpoints);
+		long age=clock.getAsLong()-lastConfirmedReadAt;
+		boolean confirmed=current && !explicitlyDisabled && endpoints!=null && endpoints.canRead() && capabilities!=null && capabilities.canRead()
+				&& lastConfirmedReadAt>=0 && age>=0;
+		boolean fresh=confirmed && !capabilityUnavailable && age<TTL_MS;
+		boolean display=confirmed && age<DISPLAY_GRACE_MS;
+		State presentation=explicitlyDisabled || !active ? State.LOCAL_ONLY
+				: capabilityUnavailable || !routing.fresh && !routing.loading || confirmed && !fresh ? State.UNAVAILABLE : state;
+		return new Snapshot(presentation, capabilities, options, selection, consentSaving, generation, endpoints, current && routing.fresh, fresh, display, explicitlyDisabled);
 	}
 	public synchronized Cancelable observe(Consumer<Snapshot> observer){
 		observers.add(observer); observer.accept(getSnapshot());
 		return ()->{ synchronized(NBWForumOptionsRepository.this){ observers.remove(observer); } };
 	}
-	private void emit(){
+	private void publish(){
 		Snapshot snapshot=getSnapshot();
+		if(!snapshot.canRead() && !remoteRequests.isEmpty()) cancelRemoteRequests();
+		handler.removeCallbacks(permissionDeadline);
+		if(active && snapshot.canDisplayRemote){
+			long age=clock.getAsLong()-lastConfirmedReadAt;
+			long deadline=snapshot.canRead() ? TTL_MS : DISPLAY_GRACE_MS;
+			if(age<deadline) handler.postDelayed(permissionDeadline,deadline-age);
+		}
 		for(Consumer<Snapshot> observer:new ArrayList<>(observers)) dispatch.accept(()->{
 			synchronized(NBWForumOptionsRepository.this){
-				if(observers.contains(observer) && snapshot.generation==generation) observer.accept(snapshot);
+				if(observers.contains(observer) && snapshot.generation==generation) observer.accept(getSnapshot());
 			}
 		});
 	}
@@ -124,21 +152,23 @@ public final class NBWForumOptionsRepository{
 	}
 	private synchronized void routingChanged(NBWEndpointsRepository.Snapshot value){
 		if(!active) return;
-		boolean changed=endpointGeneration!=value.generation || !java.util.Objects.equals(endpoints,value.endpoints);
+		boolean changed=endpointGeneration!=value.generation || !Objects.equals(endpoints,value.endpoints);
 		if(changed){
 			invalidate(); endpoints=value.endpoints; endpointGeneration=value.generation;
-			capabilities=null; options=null; lastAttempt=lastOptions=-TTL_MS;
+			explicitlyDisabled=value.explicitlyDisabled(); state=State.LOADING;
 		}
-		if(!value.canRead()){ state=value.loading ? State.LOADING : State.LOCAL_ONLY; emit(); return; }
-		if(!value.loading && !capabilityLoading) refreshCapabilities(); // The public lease renews early; renew authenticated policy in the same <=30s cycle.
-		else if(changed) refreshCapabilitiesIfExpired();
-		else emit();
+		if(value.explicitlyDisabled()){
+			confirmLocalOnly();
+			return;
+		}
+		if(value.canRead() && !value.loading && !capabilityLoading && !value.refreshFailed) refreshCapabilities();
+		else publish();
 	}
 	public synchronized void deactivate(){
 		active=false;
 		if(endpointSubscription!=null){ endpointSubscription.cancel(); endpointSubscription=null; }
-		invalidate(); capabilities=null; options=null; endpoints=null; endpointGeneration=-1; state=State.LOCAL_ONLY;
-		lastAttempt=lastOptions=-TTL_MS; emit();
+		invalidate(); endpoints=null; endpointGeneration=-1; explicitlyDisabled=false; state=State.UNAVAILABLE;
+		publish();
 	}
 	public synchronized void refreshIfExpired(){
 		if(!active) return;
@@ -161,83 +191,110 @@ public final class NBWForumOptionsRepository{
 	public void refreshBeforeAuthorization(Consumer<Snapshot> done){
 		endpointRepository.refreshNow(value->{ synchronized(NBWForumOptionsRepository.this){
 			Snapshot snapshot=getSnapshot();
-			done.accept(value.canWrite() ? snapshot : new Snapshot(snapshot.state,snapshot.capabilities,snapshot.options,snapshot.selection,snapshot.consentSaving,snapshot.generation,snapshot.endpoints,false));
+			done.accept(value.canWrite() ? snapshot : new Snapshot(snapshot.state,snapshot.capabilities,snapshot.options,snapshot.selection,snapshot.consentSaving,
+					snapshot.generation,snapshot.endpoints,false,false,snapshot.canDisplayRemote,snapshot.explicitlyDisabled));
 		} });
 	}
 	private void refreshCapabilities(){
 		long ticket=generation;
-		capabilityLoading=true; lastAttempt=clock.getAsLong(); state=options==null ? State.LOADING : State.STALE; emit();
-		capabilityCall=transport.capabilities(new Result<>(){
+		capabilityLoading=true; lastAttempt=clock.getAsLong(); state=options==null ? State.LOADING : State.STALE; publish();
+		Cancelable call=transport.capabilities(new Result<>(){
 			public void success(NBWCapabilities value){ synchronized(NBWForumOptionsRepository.this){
-				if(!current(ticket)) return;
+				if(!current(ticket) || !capabilityLoading) return;
 				capabilityLoading=false; capabilityCall=null;
-				try{ value.postprocess(); }catch(Exception error){ localOnly(); return; }
-				String oldMode=capabilities==null ? "local_only" : capabilities.remoteMode;
-				if(!oldMode.equals(value.remoteMode)){
-					invalidate(); ticketModeChanged(value); return;
+				try{ value.postprocess(); }catch(Exception invalid){ capabilitiesFailed(null); return; }
+				if(!value.canRead()){
+					// Older backends used local_only for both a policy decision and a storage failure.
+					if(Set.of("global_local_only","default_local_only","legacy_version_local_only").contains(value.reason)) confirmLocalOnly();
+					else capabilitiesFailed(null);
+					return;
 				}
-				applyCapabilities(value);
+				if(capabilities!=null && (!Objects.equals(capabilities.remoteMode,value.remoteMode)
+						|| !Objects.equals(capabilities.binding.uid,value.binding.uid) || capabilities.hasGrant() && !value.hasGrant())){
+					invalidate(); lastAttempt=clock.getAsLong();
+				}
+				explicitlyDisabled=false; capabilityUnavailable=false; capabilities=value;
+				lastConfirmedReadAt=clock.getAsLong();
+				if(options==null || clock.getAsLong()-lastOptions>=Math.max(1000,Math.min(TTL_MS,endpoints.ttlSeconds*1000L)-1000)) loadOptions();
+				else{ state=State.READY; publish(); }
 			} }
-			public void failure(){ synchronized(NBWForumOptionsRepository.this){ if(current(ticket)){ capabilityLoading=false; capabilityCall=null; localOnly(); } } }
+			public void failure(ErrorResponse error){ synchronized(NBWForumOptionsRepository.this){
+				if(!current(ticket) || !capabilityLoading) return;
+				capabilityLoading=false; capabilityCall=null; capabilitiesFailed(error);
+			} }
 		});
+		if(current(ticket) && capabilityLoading) capabilityCall=call;
 	}
-	private void ticketModeChanged(NBWCapabilities value){
-		options=null; lastOptions=-TTL_MS; applyCapabilities(value);
-	}
-	private void applyCapabilities(NBWCapabilities value){
-		capabilities=value;
-		if(!value.canRead()){ options=null; state=State.LOCAL_ONLY; emit(); return; }
-		if(options==null || clock.getAsLong()-lastOptions>=Math.max(1000,Math.min(TTL_MS,endpoints.ttlSeconds*1000L)-1000)) loadOptions();
-		else{ state=State.READY; emit(); }
+	private void capabilitiesFailed(ErrorResponse error){
+		if(error instanceof MastodonErrorResponse http && (http.httpStatus==401 || http.httpStatus==403)){
+			invalidate(); lastAttempt=clock.getAsLong();
+		}
+		capabilityUnavailable=true; publish();
 	}
 	private void loadOptions(){
-		if(!active || optionsLoading || capabilities==null || !capabilities.canRead()) return;
-		long ticket=generation; optionsLoading=true; state=options==null ? State.LOADING : State.STALE; emit();
-		optionsCall=transport.options(new Result<>(){
+		if(!getSnapshot().canRead() || optionsLoading){ publish(); return; }
+		long ticket=generation; optionsLoading=true; state=options==null ? State.LOADING : State.STALE; publish();
+		Cancelable call=transport.options(new Result<>(){
 			public void success(NBWForumOptions value){ synchronized(NBWForumOptionsRepository.this){
-				if(!current(ticket)) return;
+				if(!current(ticket) || !optionsLoading) return;
 				optionsLoading=false; optionsCall=null;
-				try{ value.postprocess(); }catch(Exception error){ localOnly(); return; }
-				options=value; lastOptions=clock.getAsLong(); state=State.READY; emit();
+				try{ value.postprocess(); }catch(Exception invalid){ state=State.STALE; publish(); return; }
+				options=value; lastOptions=clock.getAsLong(); state=State.READY; publish();
 			} }
-			public void failure(){ synchronized(NBWForumOptionsRepository.this){ if(current(ticket)){ optionsLoading=false; optionsCall=null; localOnly(); } } }
+			public void failure(ErrorResponse error){ synchronized(NBWForumOptionsRepository.this){
+				if(!current(ticket) || !optionsLoading) return;
+				optionsLoading=false; optionsCall=null; state=State.STALE; publish();
+			} }
 		});
+		if(current(ticket) && optionsLoading) optionsCall=call;
+	}
+	/** A validated policy response can retire a display immediately, independently of discovery. */
+	public synchronized void confirmLocalOnly(){
+		if(!active) return;
+		if(!explicitlyDisabled) invalidate();
+		explicitlyDisabled=true; state=State.LOCAL_ONLY; publish();
 	}
 	private boolean current(long ticket){ return active && generation==ticket && endpointGeneration==endpointRepository.getSnapshot().generation; }
-	private void localOnly(){ invalidate(); capabilities=null; options=null; state=State.LOCAL_ONLY; emit(); }
+	private void cancelRemoteRequests(){
+		remoteEpoch++;
+		var canceled=new ArrayList<>(remoteRequests);
+		remoteRequests.clear();
+		for(Cancelable request:canceled) request.cancel();
+	}
 	private void invalidate(){
 		generation++;
 		if(capabilityCall!=null) capabilityCall.cancel(); if(optionsCall!=null) optionsCall.cancel(); if(consentCall!=null) consentCall.cancel();
 		capabilityCall=optionsCall=consentCall=null; capabilityLoading=optionsLoading=consentSaving=false;
-		// Clear ownership before cancel: production requests enqueue their terminal UI cleanup,
-		// which must be allowed to finish/remove only that request even after this generation ends.
-		ArrayList<Cancelable> canceledRequests=new ArrayList<>(remoteRequests);
-		remoteRequests.clear();
-		for(Cancelable request:canceledRequests) request.cancel();
+		capabilities=null; options=null; lastConfirmedReadAt=-1; lastAttempt=lastOptions=-TTL_MS; capabilityUnavailable=false;
+		cancelRemoteRequests();
 		invalidateRemote.run();
 	}
 	public synchronized boolean select(NBWSelection value){
 		if(value==null || value.isManual() && !value.isLegal(options)) return false;
-		selection=value; store.save(value); emit(); return true;
+		selection=value; store.save(value); publish(); return true;
 	}
 	/** Only a user's affirmative/negative control calls this. No implicit default acceptance. */
 	public synchronized void setFallbackConsent(boolean accepted, Consumer<Boolean> done){
 		if(!active || consentSaving || !getSnapshot().canWrite()){ done.accept(false); return; }
-		long ticket=generation; consentSaving=true; emit();
-		consentCall=transport.consent(accepted, new Result<>(){
+		long ticket=generation; consentSaving=true; publish();
+		Cancelable call=transport.consent(accepted, new Result<>(){
 			public void success(Object ignored){ synchronized(NBWForumOptionsRepository.this){
-				if(!current(ticket)) return;
+				if(!current(ticket) || !consentSaving) return;
 				consentCall=null; consentSaving=false;
 				// Re-read authenticated state. A local boolean is not authoritative consent.
-				done.accept(true); refreshNow(); emit();
+				done.accept(true); refreshNow(); publish();
 			} }
-			public void failure(){ synchronized(NBWForumOptionsRepository.this){ if(current(ticket)){ consentCall=null; consentSaving=false; done.accept(false); emit(); } } }
+			public void failure(ErrorResponse error){ synchronized(NBWForumOptionsRepository.this){
+				if(!current(ticket) || !consentSaving) return;
+				consentCall=null; consentSaving=false; done.accept(false); publish();
+			} }
 		});
+		if(current(ticket) && consentSaving) consentCall=call;
 	}
 	public synchronized long registerRemote(Cancelable request, boolean write){
-			if(!active || !(write ? getSnapshot().canWrite() : getSnapshot().canRead())) return -1;
-		remoteRequests.add(request); return generation;
+		if(!active || !(write ? getSnapshot().canWrite() : getSnapshot().canRead())) return -1;
+		remoteRequests.add(request); return remoteEpoch;
 	}
-		public synchronized boolean isCurrentRemote(long ticket){ return current(ticket) && getSnapshot().canRead(); }
+	public synchronized boolean isCurrentRemote(long ticket){ return ticket==remoteEpoch && getSnapshot().canRead(); }
 	public synchronized void finishRemote(Cancelable request){ remoteRequests.remove(request); }
 }

@@ -162,6 +162,163 @@ public class HomeTimelineNBWStartupTest{
 		assertEquals(1,pendingDiscovery.size());
 		pendingDiscovery.get(0).success(NBWEndpointFixtures.endpoints("primary","startup-revision-a",remote)); settle();
 	}
+	private void openWithNBW() throws Exception{
+		activateCold(); discover("full");
+		success(capabilities().get(0),NBWV2RepositoryTest.capabilities("full"));
+		open();
+	}
+	private void responseHeaders(GetAllTimeline request,String policy,boolean degraded) throws Exception{
+		field(MastodonAPIRequest.class,"domain").set(request,"api.abdl-space.top");
+		var response=new okhttp3.Response.Builder()
+				.request(new okhttp3.Request.Builder().url(request.getURL().toString()).build())
+				.protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK");
+		if(policy!=null) response.header("X-ABDL-NBW-Policy",policy);
+		if(degraded) response.header("X-ABDL-Timeline-Degraded","nbw");
+		var capture=GetAllTimeline.class.getDeclaredMethod("captureResponseHeaders",okhttp3.Response.class);
+		capture.setAccessible(true); capture.invoke(request,response.build());
+	}
+
+	@Test public void degradedRefreshKeepsAlreadyDisplayedRowsUntilNormalHeadOrShutdown() throws Exception{
+		openWithNBW();
+		success(heads().get(0),List.of(post("nbw_90"),post("p_local")));
+		assertVisible("nbw_90");
+		Object preloader=field(BaseRecyclerFragment.class,"preloader").get(fragment);
+		fragment.onRefresh();
+		GetAllTimeline partial=heads().get(1); responseHeaders(partial,null,true);
+		success(partial,List.of(post("p_new"),post("p_local")));
+		assertTrue(ids().containsAll(List.of("nbw_90","p_local","p_new")));
+		assertSame(preloader,field(BaseRecyclerFragment.class,"preloader").get(fragment));
+		View notice=fragment.getView().findViewById(org.joinmastodon.android.R.id.nbw_unavailable_notice);
+		assertEquals(View.VISIBLE,notice.getVisibility()); assertFalse(refresh().isRefreshing());
+		fragment.onRefresh();
+		success(heads().get(2),List.of(post("nbw_91"),post("p_new")));
+		assertFalse(ids().contains("nbw_90")); assertTrue(ids().contains("nbw_91"));
+		assertEquals(View.GONE,notice.getVisibility());
+		fragment.onRefresh();
+		GetAllTimeline disabled=heads().get(3); responseHeaders(disabled,"local-only",false);
+		success(disabled,List.of(post("p_new")));
+		assertEquals(List.of("p_new"),ids()); assertTrue(repository.getSnapshot().explicitlyDisabled);
+		assertEquals(View.GONE,notice.getVisibility()); assertEquals(4,heads().size());
+	}
+
+	@Test public void retainedRemoteRowsUseCacheOnlyInTheActualListImageAdapter() throws Exception{
+		openWithNBW();
+		Status remote=post("nbw_90");
+		remote.account.avatar=remote.account.avatarStatic="https://www.newbabyworld.top/avatar/offline.png";
+		success(heads().get(0),List.of(remote,post("p_local")));
+		var recycler=(me.grishka.appkit.views.UsableRecyclerView)list();
+		int row=fragment.getMainAdapterOffset();
+		assertTrue(recycler.getImageRequest(row,0) instanceof me.grishka.appkit.imageloader.requests.UrlImageLoaderRequest);
+		fragment.onRefresh(); GetAllTimeline partial=heads().get(1);
+		responseHeaders(partial,null,true); success(partial,List.of());
+		assertEquals("nbw_90",ids().get(0));
+		var request=recycler.getImageRequest(row,0);
+		assertNotNull("An eligible cached image can still be reused",request);
+		assertFalse("A retained row must not enqueue a URL download",request instanceof me.grishka.appkit.imageloader.requests.UrlImageLoaderRequest);
+		assertTrue(request.getMemoryCacheKey().contains("/offline-"));
+	}
+
+	@Test public void normalEmptyHeadIsAuthoritativeDuringMetadataFailure() throws Exception{
+		openWithNBW(); success(heads().get(0),List.of(post("nbw_90"),post("p_local")));
+		repository.refreshNow(); assertEquals(2,pendingDiscovery.size());
+		pendingDiscovery.get(1).success(NBWEndpointFixtures.endpoints("primary","startup-revision-a","full")); settle();
+		failure(capabilities().get(1),503);
+		assertFalse(repository.getSnapshot().canRead()); assertTrue(repository.getSnapshot().canDisplayRemote);
+		assertTrue(ids().contains("nbw_90")); assertEquals(1,heads().size());
+		View notice=fragment.getView().findViewById(org.joinmastodon.android.R.id.nbw_unavailable_notice);
+		assertEquals(View.GONE,notice.getVisibility());
+		fragment.onRefresh(); success(heads().get(1),List.of());
+		assertTrue(ids().isEmpty()); assertEquals(View.GONE,notice.getVisibility());
+	}
+
+	@Test public void withdrawnPostIsNotRestoredByAnotherPartialHead() throws Exception{
+		openWithNBW(); success(heads().get(0),List.of(post("nbw_90"),post("p_local")));
+		fragment.onRefresh(); GetAllTimeline partial=heads().get(1);
+		responseHeaders(partial,null,true); success(partial,List.of(post("p_local")));
+		assertTrue(ids().contains("nbw_90"));
+		org.joinmastodon.android.E.post(new org.joinmastodon.android.events.StatusDeletedEvent("nbw_90",session.getID())); settle();
+		assertEquals(List.of("p_local"),ids());
+		fragment.onRefresh(); partial=heads().get(2);
+		responseHeaders(partial,null,true); success(partial,List.of(post("p_local")));
+		assertEquals(List.of("p_local"),ids());
+	}
+
+	@Test public void repeatedDegradationDoesNotExtendTheDisplayDeadline() throws Exception{
+		openWithNBW(); success(heads().get(0),List.of(post("nbw_90"),post("p_local")));
+		for(int attempt=1;attempt<=2;attempt++){
+			fragment.onRefresh(); GetAllTimeline partial=heads().get(attempt);
+			responseHeaders(partial,"unavailable",true); success(partial,List.of(post("p_local")));
+			assertTrue(ids().contains("nbw_90"));
+			if(attempt==1) ShadowLooper.idleMainLooper(65,TimeUnit.SECONDS);
+		}
+		ShadowLooper.idleMainLooper(56,TimeUnit.SECONDS); settle();
+		assertEquals(List.of("p_local"),ids());
+		assertEquals(3,heads().size());
+	}
+
+	@Test public void expiredPaginationRecoversOnceWithoutResendingCursorOrClearingExistingPosts() throws Exception{
+		openWithNBW(); GetAllTimeline head=heads().get(0);
+		field(GetAllTimeline.class,"nextMaxID").set(head,"expired-opaque");
+		success(head,List.of(post("nbw_90"),post("p_local")));
+		fragment.loadData(2,20); GetAllTimeline older=heads().get(1);
+		fragment.loadData(2,20); // A competing scroll callback must not replace the owner.
+		assertEquals(2,heads().size());
+		assertEquals("expired-opaque",older.getURL().getQueryParameter("max_id"));
+		@SuppressWarnings("unchecked") var callback=(Callback<Object>)field(APIRequest.class,"callback").get(older);
+		callback.onError(new GetAllTimeline.CursorResetError()); settle();
+		assertTrue(ids().containsAll(List.of("nbw_90","p_local")));
+		assertEquals(3,heads().size()); GetAllTimeline recovery=heads().get(2);
+		assertNull(recovery.getURL().getQueryParameter("max_id"));
+		callback.onError(new GetAllTimeline.CursorResetError()); settle(); assertEquals(3,heads().size());
+		field(GetAllTimeline.class,"nextMaxID").set(recovery,"current-opaque");
+		success(recovery,List.of(post("nbw_91"),post("p_new"),post("p_local")));
+		assertTrue(ids().containsAll(List.of("nbw_91","p_local","p_new"))); assertFalse(ids().contains("nbw_90"));
+		assertEquals(1,ids().stream().filter("p_local"::equals).count());
+		fragment.loadData(2,20); assertEquals("current-opaque",heads().get(3).getURL().getQueryParameter("max_id"));
+	}
+
+	@Test public void failedCursorRecoveryKeepsRowsAndCannotResendTheOldCursor() throws Exception{
+		openWithNBW(); GetAllTimeline head=heads().get(0);
+		field(GetAllTimeline.class,"nextMaxID").set(head,"expired-opaque");
+		success(head,List.of(post("nbw_90"),post("p_local")));
+		fragment.loadData(2,20);
+		@SuppressWarnings("unchecked") var callback=(Callback<Object>)field(APIRequest.class,"callback").get(heads().get(1));
+		callback.onError(new GetAllTimeline.CursorResetError()); settle();
+		failure(heads().get(2),503);
+		assertEquals(List.of("nbw_90","p_local"),ids());
+		assertFalse(fragment.isDataLoading()); assertFalse(refresh().isRefreshing());
+		fragment.onScrolledToLastItem(); settle(); assertEquals(3,heads().size());
+		fragment.onRefresh(); assertNull(heads().get(3).getURL().getQueryParameter("max_id"));
+	}
+
+	@Test public void dedicatedFeedPagination503KeepsRowsAndUsesItsExistingFooterRetry() throws Exception{
+		activateCold(); discover("full");
+		success(capabilities().get(0),NBWV2RepositoryTest.capabilities("full"));
+		lifecycle=Robolectric.buildActivity(HomeTimelineRefreshingLayoutTest.HostActivity.class);
+		activity=lifecycle.get(); activity.setTheme(org.joinmastodon.android.R.style.Theme_Mastodon_Light); lifecycle.setup();
+		var dedicated=new org.joinmastodon.android.fragments.discover.NBWTimelineFragment();
+		Bundle args=new Bundle(); args.putString("account",session.getID()); dedicated.setArguments(args);
+		activity.showFragment(dedicated); activity.getFragmentManager().executePendingTransactions(); settle();
+		dedicated.loadData(); // The production pager initiates the first read after selecting the tab.
+		var requestClass=org.joinmastodon.android.api.requests.timelines.GetNBWTimeline.class;
+		var head=HomeTimelineHistoryTest.OfflineRequests.sent.stream().filter(requestClass::isInstance).map(requestClass::cast).findFirst().orElseThrow();
+		field(requestClass,"nextMaxID").set(head,"dedicated-opaque");
+		success(head,new ArrayList<>(List.of(post("nbw_90"))));
+		dedicated.loadData(1,20);
+		var page=HomeTimelineHistoryTest.OfflineRequests.sent.stream().filter(requestClass::isInstance).map(requestClass::cast).reduce((a,b)->b).orElseThrow();
+		assertEquals("dedicated-opaque",page.getURL().getQueryParameter("max_id"));
+		dedicated.loadData(1,20);
+		assertEquals(2,HomeTimelineHistoryTest.OfflineRequests.sent.stream().filter(requestClass::isInstance).count());
+		failure(page,503);
+		assertEquals(List.of("nbw_90"),((List<?>)field(BaseRecyclerFragment.class,"data").get(dedicated)).stream().map(item->((Status)item).id).toList());
+		assertTrue(field(BaseRecyclerFragment.class,"preloadingFailed").getBoolean(dedicated)); assertFalse(dedicated.isDataLoading());
+		var retry=BaseRecyclerFragment.class.getDeclaredMethod("onErrorRetryClick"); retry.setAccessible(true); retry.invoke(dedicated); settle();
+		var requests=HomeTimelineHistoryTest.OfflineRequests.sent.stream().filter(requestClass::isInstance).map(requestClass::cast).toList();
+		assertEquals(3,requests.size()); assertEquals("dedicated-opaque",requests.get(2).getURL().getQueryParameter("max_id"));
+		((Runnable)field(MastodonAPIRequest.class,"nbwCancellationCleanup").get(requests.get(2))).run(); settle();
+		assertFalse(dedicated.isDataLoading()); assertTrue(field(BaseRecyclerFragment.class,"preloadingFailed").getBoolean(dedicated));
+	}
+
 	private void assertVisible(String id) throws Exception{
 		assertTrue("Expected local timeline row without a refresh gesture: "+ids(),ids().contains(id));
 		boolean attached=false;
@@ -178,7 +335,9 @@ public class HomeTimelineNBWStartupTest{
 		cache.putHomeTimelineSnapshot(lease,List.of(value),"old-cached-cursor"); drain();
 	}
 
-	@Test public void lateDiscoveryRestartsInitialLocalHeadWithoutManualRefresh() throws Exception{
+	// Keep the rest of the suite on SDK 28; this cold path also runs in isolated SDK 26/27 batches.
+	@Test @Config(sdk={26,27,28})
+	public void lateDiscoveryRestartsInitialLocalHeadWithoutManualRefresh() throws Exception{
 		activateCold(); open(); assertEquals(1,heads().size()); GetAllTimeline old=heads().get(0);
 		discover("local_only");
 		assertTrue("No capabilities are needed when public policy disables NBW",capabilities().isEmpty());

@@ -188,15 +188,15 @@ public class HomeTimelineSnapshotCacheTest{
 	}
 	@Test public void allBadExpiredFutureWrongFormatAndOversizedRowsAreDeletedWhole() throws Exception{
 		String identity=HomeTimelineSnapshot.identity(session.getID(),session.token.accessToken);
-		long now=System.currentTimeMillis(); String valid=HomeTimelineSnapshot.encode(List.of(post("p_valid")),null,identity,now,false);
+		long now=System.currentTimeMillis(); String valid=HomeTimelineSnapshot.encode(List.of(post("p_valid")),null,identity,now);
 		for(String bad:List.of("{broken",valid.replace("\"format\":1","\"format\":2"),
-				HomeTimelineSnapshot.encode(List.of(post("p_old")),null,identity,now-HomeTimelineSnapshot.MAX_AGE_MS-2000,false),
-				HomeTimelineSnapshot.encode(List.of(post("p_future")),null,identity,now+60000,false),"中".repeat(HomeTimelineSnapshot.MAX_UTF8_BYTES/2))){
+				HomeTimelineSnapshot.encode(List.of(post("p_old")),null,identity,now-HomeTimelineSnapshot.MAX_AGE_MS-2000),
+				HomeTimelineSnapshot.encode(List.of(post("p_future")),null,identity,now+60000),"中".repeat(HomeTimelineSnapshot.MAX_UTF8_BYTES/2))){
 			raw(bad); assertNull(read(cache)); assertEquals(0,storedRows());
 		}
 	}
 	@Test public void malformedSingleEntryDiscardsWholeSnapshot() throws Exception{
-		String json=HomeTimelineSnapshot.encode(List.of(post("p_good"),post("c_broken")),null,HomeTimelineSnapshot.identity(session.getID(),session.token.accessToken),System.currentTimeMillis(),false);
+		String json=HomeTimelineSnapshot.encode(List.of(post("p_good"),post("c_broken")),null,HomeTimelineSnapshot.identity(session.getID(),session.token.accessToken),System.currentTimeMillis());
 		raw(json.replace("\"id\":\"c_broken\"","\"id\":null")); assertNull(read(cache)); assertEquals(0,storedRows());
 	}
 	@Test public void countUtf8DepthAndTransientTranslationsAreBounded() throws Exception{
@@ -206,10 +206,10 @@ public class HomeTimelineSnapshotCacheTest{
 		cache.putHomeTimelineSnapshot(cache.beginHomeTimelineSnapshot(),posts,"cursor"); drain(); HomeTimelineSnapshot result=read(cache);
 		assertEquals(40,result.posts.size()); assertNull(result.posts.get(0).translation); assertEquals(Status.TranslationState.HIDDEN,result.posts.get(0).translationState);
 		Status huge=post("p_huge"); huge.content="中".repeat(HomeTimelineSnapshot.MAX_POST_UTF8_BYTES);
-		String json=HomeTimelineSnapshot.encode(List.of(huge,post("p_small")),null,"digest",System.currentTimeMillis(),false);
+		String json=HomeTimelineSnapshot.encode(List.of(huge,post("p_small")),null,"digest",System.currentTimeMillis());
 		assertTrue(json.getBytes(StandardCharsets.UTF_8).length<=HomeTimelineSnapshot.MAX_UTF8_BYTES); assertFalse(json.contains("p_huge"));
 		Status deep=post("p_deep"), pointer=deep; for(int i=0;i<8;i++){ pointer.reblog=post("p_nested"+i); pointer=pointer.reblog; }
-		assertNull(HomeTimelineSnapshot.encode(List.of(deep),null,"digest",System.currentTimeMillis(),false));
+		assertNull(HomeTimelineSnapshot.encode(List.of(deep),null,"digest",System.currentTimeMillis()));
 	}
 	@Test public void differentAccountsAndRotatedTokenCannotHydrateEachOther() throws Exception{
 		cache.putHomeTimelineSnapshot(cache.beginHomeTimelineSnapshot(),List.of(post("p_first")),null); drain();
@@ -235,7 +235,7 @@ public class HomeTimelineSnapshotCacheTest{
 		assertNotNull(cache.beginHomeTimelineSnapshot()); cache.putHomeTimelineSnapshot(cache.beginHomeTimelineSnapshot(),List.of(post("p_1")),null); drain();
 		cache.putHomeTimelineSnapshot(cache.beginHomeTimelineSnapshot(),List.of(),null); drain(); assertNull(read(cache));
 	}
-	@Test public void nbwGateAllowsOrderedMixedHeadOnlyWhileCurrentlyReadable() throws Exception{
+	@Test public void nbwRowsAreNeverPersistedInHomeHeadSnapshotEvenWhenCurrentlyReadable() throws Exception{
 		NBWForumOptionsRepository repository=new NBWForumOptionsRepository(new NBWForumOptionsRepository.Transport(){
 			public NBWForumOptionsRepository.Cancelable capabilities(NBWForumOptionsRepository.Result<org.joinmastodon.android.model.NBWCapabilities> result){ result.success(NBWV2RepositoryTest.capabilities("full")); return ()->{}; }
 			public NBWForumOptionsRepository.Cancelable options(NBWForumOptionsRepository.Result<org.joinmastodon.android.model.NBWForumOptions> result){ result.success(NBWV2RepositoryTest.options()); return ()->{}; }
@@ -246,7 +246,7 @@ public class HomeTimelineSnapshotCacheTest{
 		},cache::clearNBWRemoteCache,Runnable::run);
 		field(AccountSession.class,"nbwForumOptionsRepository").set(session,repository); repository.activate();
 		cache.putHomeTimelineSnapshot(cache.beginHomeTimelineSnapshot(),List.of(post("p_2"),post("nbw_10"),post("c_3")),"mixed-cursor"); drain();
-		assertEquals(List.of("p_2","nbw_10","c_3"),read(cache).posts.stream().map(s->s.id).toList());
+		assertEquals(List.of("p_2","c_3"),read(cache).posts.stream().map(status->status.id).toList());
 		repository.deactivate(); drain(); assertNull(read(cache));
 	}
 	@Test public void repositoryLockAndDatabaseLeaseReadCannotInvertOrResurrectInvalidatedWrite() throws Exception{

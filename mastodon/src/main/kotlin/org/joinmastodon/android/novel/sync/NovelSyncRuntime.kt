@@ -8,7 +8,9 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import org.joinmastodon.android.api.novels.PrivateNovelApi
+import org.joinmastodon.android.novel.app.NovelSessionRequests
 import org.joinmastodon.reader.data.AnnotationEntity
 import org.joinmastodon.reader.data.BookmarkEntity
 import org.joinmastodon.reader.data.NovelBookEntity
@@ -17,25 +19,45 @@ import org.joinmastodon.reader.data.NovelProgressEntity
 import org.joinmastodon.reader.data.NovelSyncCheckpointEntity
 import org.joinmastodon.reader.data.NovelSyncOutboxEntity
 
-class PrivateNovelSyncRemote(private val api: PrivateNovelApi) : SyncRemote {
+internal class PrivateNovelSyncRemote(
+	private val api: PrivateNovelApi,
+	private val authority: NovelSessionRequests.Authority,
+	private val requireAccess: () -> Unit,
+) : SyncRemote {
 	override suspend fun getBooks(cursor: String?, limit: Int): RemoteBooksPage = withContext(Dispatchers.IO) {
-		val page = runInterruptible { api.executeJson(api.newBooksCall(cursor, limit), PrivateNovelApi.BooksPage::class.java) }
+		val page = execute(api.newBooksCall(cursor, limit), PrivateNovelApi.BooksPage::class.java)
 		RemoteBooksPage(page.items.orEmpty().map { RemoteBook(it.id, it.title.orEmpty(), it.author, it.contentHash, it.updatedAt) }, page.nextCursor)
 	}
 
 	override suspend fun getSync(cursor: String?, limit: Int): SyncPage = withContext(Dispatchers.IO) {
-		val page = runInterruptible { api.executeJson(api.newSyncCall(cursor, limit), PrivateNovelApi.SyncPageDto::class.java) }
+		val page = execute(api.newSyncCall(cursor, limit), PrivateNovelApi.SyncPageDto::class.java)
 		SyncPage(page.items.orEmpty().map(::map), page.nextCursor, page.checkpointCursor ?: cursor.orEmpty())
 	}
 
 	override suspend fun put(change: LocalSyncChange): RemoteSyncItem = withContext(Dispatchers.IO) {
 		try {
 			val request = PrivateNovelApi.SyncPutRequest(change.remoteBookId, change.itemType, change.itemId, JsonParser.parseString(change.payload).asJsonObject, change.clientUpdatedAt, change.deletedAt)
-			map(runInterruptible { api.executeJson(api.newPutSyncItemCall(change.itemId, request), PrivateNovelApi.SyncItemDto::class.java) })
+			map(execute(api.newPutSyncItemCall(change.itemId, request), PrivateNovelApi.SyncItemDto::class.java))
 		} catch (error: PrivateNovelApi.ApiException) {
 			if (error.status == 404) throw RemoteBookDeletedException()
 			throw error
 		}
+	}
+
+	private suspend fun <T> execute(call: Call, type: Class<T>): T {
+		NovelSessionRequests.register(authority, call)
+		try {
+			return runInterruptible {
+				NovelSessionRequests.dispatch(authority, call, requireAccess)
+				try {
+					api.executeJson(call, type)
+				} catch (error: IOException) {
+					authority.requireActive()
+					requireAccess()
+					throw error
+				}.also { authority.requireActive(); requireAccess() }
+			}
+		} finally { NovelSessionRequests.unregister(authority, call) }
 	}
 
 	private fun map(item: PrivateNovelApi.SyncItemDto) = RemoteSyncItem(
@@ -46,10 +68,17 @@ class PrivateNovelSyncRemote(private val api: PrivateNovelApi) : SyncRemote {
 class RoomNovelSyncStore(
 	private val accountId: String,
 	private val database: NovelDatabase,
+	private val guard: suspend () -> Unit = {},
 ) : SyncStore {
 	private val gson = Gson()
 
-	override suspend fun replaceRemoteBooks(books: List<RemoteBook>) = database.withTransaction {
+	private suspend fun guardedTransaction(write: suspend () -> Unit) = database.withTransaction {
+		guard()
+		write()
+		guard()
+	}
+
+	override suspend fun replaceRemoteBooks(books: List<RemoteBook>) = guardedTransaction {
 		books.forEach { remote ->
 			val existing = database.novelBookDao().getByRemoteId(accountId, "private", remote.id)
 			database.novelBookDao().upsert(NovelBookEntity(
@@ -66,7 +95,7 @@ class RoomNovelSyncStore(
 
 	override suspend fun checkpoint(): String? = database.syncDao().checkpoint(accountId)
 
-	override suspend fun applyPage(items: List<RemoteSyncItem>, checkpointCursor: String) = database.withTransaction {
+	override suspend fun applyPage(items: List<RemoteSyncItem>, checkpointCursor: String) = guardedTransaction {
 		items.forEach { item ->
 			val book = database.novelBookDao().getByRemoteId(accountId, "private", item.bookId) ?: return@forEach
 			when (item.itemType) {
@@ -109,11 +138,14 @@ class RoomNovelSyncStore(
 		database.syncDao().enqueue(NovelSyncOutboxEntity("${change.itemType}:${change.itemId}", accountId, change.itemType, change.itemId, change.localBookId, change.remoteBookId, change.payload, change.clientUpdatedAt, change.deletedAt, attempts = change.attempts))
 	}
 
-	override suspend fun markPushed(change: LocalSyncChange, remote: RemoteSyncItem) = database.withTransaction {
-		applyAuthoritative(remote)
-		database.syncDao().delete(accountId, "${change.itemType}:${change.itemId}")
+	override suspend fun markPushed(change: LocalSyncChange, remote: RemoteSyncItem) = guardedTransaction {
+		// The outbox slot can be reused while PUT is in flight. Only acknowledge the version sent.
+		val removed = database.syncDao().deleteIfUnchanged(accountId, "${change.itemType}:${change.itemId}", change.localBookId, change.remoteBookId, change.clientUpdatedAt, change.payload, change.deletedAt)
+		if (removed == 1) applyAuthoritative(remote)
 	}
-	override suspend fun markFailed(change: LocalSyncChange) = database.syncDao().incrementAttempts(accountId, "${change.itemType}:${change.itemId}")
+	override suspend fun markFailed(change: LocalSyncChange) = guardedTransaction {
+		database.syncDao().incrementAttempts(accountId, "${change.itemType}:${change.itemId}")
+	}
 
 	private data class BookmarkPayload(val chapterId: String = "", val position: Int = 0)
 	private data class NotePayload(val chapterId: String = "", val startOffset: Int = 0, val endOffset: Int = 0, val selectedText: String? = null, val note: String? = null)

@@ -28,6 +28,9 @@ object NovelAccountDataCleaner {
 	internal fun <T> withAccountLock(block: () -> T): T = synchronized(lock) { block() }
 
 	@JvmStatic
+	fun publishSession(publish: Runnable) = withAccountLock { publish.run() }
+
+	@JvmStatic
 	fun captureGeneration(accountId: String): Long = generations.computeIfAbsent(accountId) { AtomicLong() }.get()
 
 	@JvmStatic

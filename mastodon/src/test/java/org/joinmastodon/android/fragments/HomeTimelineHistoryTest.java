@@ -147,7 +147,7 @@ public class HomeTimelineHistoryTest{
 		CacheController.HomeTimelineLease lease=cache.beginHomeTimelineSnapshot();
 		assertNotNull("Seed lease must be available for the current account",lease);
 		String identity=org.joinmastodon.android.api.cache.HomeTimelineSnapshot.identity(session.getID(),session.token.accessToken);
-		String encoded=org.joinmastodon.android.api.cache.HomeTimelineSnapshot.encode(List.of(posts),"cached-opaque-cursor",identity,System.currentTimeMillis(),false);
+		String encoded=org.joinmastodon.android.api.cache.HomeTimelineSnapshot.encode(List.of(posts),"cached-opaque-cursor",identity,System.currentTimeMillis());
 		assertNotNull("Fixture posts must be cache-encodable: "+(posts.length==0?"none":snapshotFields(posts[0])),encoded);
 		assertTrue("Lease must be current before the write",cache.isHomeTimelineLeaseCurrent(lease));
 		cache.putHomeTimelineSnapshot(lease,List.of(posts),"cached-opaque-cursor"); drain();
@@ -201,14 +201,14 @@ public class HomeTimelineHistoryTest{
 		Status original=post("p_codec");
 		String identity=org.joinmastodon.android.api.cache.HomeTimelineSnapshot.identity(session.getID(),session.token.accessToken);
 		long now=System.currentTimeMillis();
-		String encoded=org.joinmastodon.android.api.cache.HomeTimelineSnapshot.encode(List.of(original),"opaque-cursor",identity,now,false);
+		String encoded=org.joinmastodon.android.api.cache.HomeTimelineSnapshot.encode(List.of(original),"opaque-cursor",identity,now);
 		assertNotNull("Ordinary UI fixture must encode",encoded);
 		var json=com.google.gson.JsonParser.parseString(encoded).getAsJsonObject();
 		Status decoded=org.joinmastodon.android.api.MastodonAPIController.gson.fromJson(json.getAsJsonArray("posts").get(0),Status.class);
 		decoded.postprocess();
 		assertEquals("zh",decoded.language);
 		assertNotNull("Bounded codec must accept its own output; now="+now+", encoded="+encoded,
-				org.joinmastodon.android.api.cache.HomeTimelineSnapshot.decode(encoded,identity,now,false));
+				org.joinmastodon.android.api.cache.HomeTimelineSnapshot.decode(encoded,identity,now));
 	}
 
 	@Test public void historyAppearsWithNativeRefreshAndNoOldCursorPaging() throws Exception{
@@ -231,6 +231,27 @@ public class HomeTimelineHistoryTest{
 	@Test public void authoritativeEmptyClearsVisibleHistoryAndPersistedHead() throws Exception{
 		seed(post("p_old")); open(); success(requests().get(0),List.of()); drain(); assertTrue(rows().isEmpty()); assertTrue(preloaded().isEmpty()); assertTrue(fragment.shouldAutomaticallyTranslateVisibleContent());
 		var result=new java.util.concurrent.atomic.AtomicReference<org.joinmastodon.android.api.cache.HomeTimelineSnapshot>(); cache.getHomeTimelineSnapshot(cache.beginHomeTimelineSnapshot(),result::set); drain(); assertNull(result.get());
+	}
+	@Test public void coldFirstPageEndsTheSkeletonOnEmptyOrError() throws Exception{
+		open();
+		View skeleton=fragment.getView().findViewById(R.id.home_loading_skeleton);
+		assertEquals(View.VISIBLE,skeleton.getVisibility());
+		success(requests().get(0),List.of());
+		assertEquals(View.GONE,skeleton.getVisibility());
+		fragment.onRefresh();
+		assertEquals(View.GONE,skeleton.getVisibility());
+		failure(requests().get(1),503);
+		assertEquals(View.GONE,skeleton.getVisibility());
+	}
+	@Test public void coldNetworkFailureReplacesTheSkeletonWithTheExistingRetryUi() throws Exception{
+		open();
+		View skeleton=fragment.getView().findViewById(R.id.home_loading_skeleton);
+		assertEquals(View.VISIBLE,skeleton.getVisibility());
+		failure(requests().get(0),503);
+		assertEquals(View.GONE,skeleton.getVisibility());
+		View error=(View)field(me.grishka.appkit.fragments.LoaderFragment.class,"errorView").get(fragment);
+		assertNotNull("The existing error stub must be inflated",error);
+		assertEquals(View.VISIBLE,error.getVisibility());
 	}
 	@Test public void networkFailureKeepsHistoryButStopsNativeRefreshAndStillDeniesAutoNetwork() throws Exception{
 		Status parent=post("p_old"); parent.quote=new Quote(); parent.quote.state=Quote.State.ACCEPTED; parent.quote.quotedStatus=post("p_quote"); parent.quote.quotedStatus.quote=new Quote(); parent.quote.quotedStatus.quote.quotedStatusId="p_missing"; parent.quote.quotedStatus.quote.state=Quote.State.ACCEPTED;
@@ -261,9 +282,13 @@ public class HomeTimelineHistoryTest{
 			ShadowLooper.idleMainLooper(32,TimeUnit.MILLISECONDS); layout();
 			assertEquals("The authoritative GET must start while the SQLite worker is held",1,requests().size());
 			assertTrue(ids().isEmpty());
+			assertEquals(View.VISIBLE,fragment.getView().findViewById(R.id.home_loading_skeleton).getVisibility());
+			assertEquals(View.GONE,fragment.getView().findViewById(R.id.home_loading_spinner).getVisibility());
+			assertFalse(refresh().isRefreshing());
 			((Callback<Object>)field(APIRequest.class,"callback").get(requests().get(0))).onSuccess(List.of(post("p_fast")));
 			ShadowLooper.idleMainLooper();
 			assertEquals(List.of("p_fast"),ids());
+			assertEquals(View.GONE,fragment.getView().findViewById(R.id.home_loading_skeleton).getVisibility());
 		}finally{ release.countDown(); }
 		settle(); assertEquals("A late cache read cannot overwrite the authoritative head",List.of("p_fast"),ids()); assertEquals(1,requests().size());
 	}

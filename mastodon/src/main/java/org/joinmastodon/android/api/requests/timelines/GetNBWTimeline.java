@@ -18,6 +18,7 @@ import okhttp3.Response;
 public class GetNBWTimeline extends MastodonAPIRequest<List<Status>>{
 	private static final Pattern NEXT_LINK_PATTERN=Pattern.compile("<([^>]+)>;\\s*rel=\\\"next\\\"");
 	private String nextMaxID;
+	private volatile boolean localOnly;
 
 	public GetNBWTimeline(String maxID, int limit, String fid, String orderby){
 		super(HttpMethod.GET, "/timelines/nbw", new TypeToken<>(){});
@@ -31,6 +32,13 @@ public class GetNBWTimeline extends MastodonAPIRequest<List<Status>>{
 			addQueryParameter("orderby", orderby);
 		removeUnsupportedItems=true;
 	}
+
+	@Override protected void captureResponseHeaders(Response response){
+		localOnly=isDirectFirstPartyResponse(response) && response.isSuccessful()
+				&& "local-only".equals(response.header("X-ABDL-NBW-Policy"));
+	}
+
+	public boolean isLocalOnly(){ return localOnly; }
 
 	@Override
 	public void validateAndPostprocessResponse(List<Status> response, Response httpResponse) throws IOException{

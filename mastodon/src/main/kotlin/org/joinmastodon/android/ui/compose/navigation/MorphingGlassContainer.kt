@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -119,6 +120,7 @@ internal fun MorphingGlassContainer(
 	onBoundsChanged: (Offset, IntSize) -> Unit = { _, _ -> },
 	onLayoutCoordinates: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = {},
 	pressInput: GlassPressInput? = null,
+	minClosedContentWidth: Dp? = null,
 	closedContent: @Composable BoxScope.() -> Unit,
 	expandedContent: @Composable BoxScope.() -> Unit,
 ) {
@@ -289,11 +291,7 @@ internal fun MorphingGlassContainer(
 			// while the layout box grows from its anchored edge.
 			val pressX = press.jelly.lightPositionX.coerceIn(0f, closedWidthPx)
 			val pressY = press.jelly.lightPositionY.coerceIn(0f, closedHeightPx)
-			val originX = when {
-				anchorFractionX >= 1f -> boxWidth - (closedWidthPx - pressX)
-				anchorFractionX > .01f -> boxWidth / 2f + (pressX - closedWidthPx / 2f)
-				else -> pressX
-			}
+			val originX = pressX + (boxWidth - closedWidthPx) * anchorFractionX
 			val scaleIn = birthScale.value
 			val left = originX + (deformRect.left - originX) * scaleIn
 			val top = pressY + (deformRect.top - pressY) * scaleIn
@@ -413,9 +411,13 @@ internal fun MorphingGlassContainer(
 		}
 		Box(
 			modifier = Modifier.graphicsLayer {
-				alpha = (1f - cp * 1.8f).coerceIn(0f, 1f)
+				// Fade the fixed title only while it fits; do not reflow it during the morph.
+				val visibleRange = if(minClosedContentWidth!=null && expandedWidth < minClosedContentWidth)
+					min(1f / 1.8f, (closedWidth - minClosedContentWidth) / (closedWidth - expandedWidth))
+				else 1f / 1.8f
+				alpha = if(cp==0f) 1f else if(visibleRange<=0f) 0f else (1f - cp / visibleRange).coerceIn(0f, 1f)
 				translationY = -6.dp.toPx() * cp
-			},
+			}.then(if(minClosedContentWidth==null) Modifier else Modifier.requiredWidth(minClosedContentWidth)),
 			content = closedContent,
 		)
 		Box(

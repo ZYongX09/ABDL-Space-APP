@@ -45,7 +45,8 @@ public class AppVersionReportingHttpTest {
     private MockWebServer server;
     private OkHttpClient originalClient, loopbackClient;
     private MastodonAPIController controller;
-    private static final String HOST="offline.example.test";
+    private ErrorResponse lastError;
+    private static final String HOST="offline.example.test", FIRST_PARTY_HOST="api.abdl-space.top";
     private static final String NOTICE_ID="app-update-required";
     private static final String NOTICE="""
         {
@@ -96,10 +97,15 @@ public class AppVersionReportingHttpTest {
         originalClient=(OkHttpClient)clientField.get(null);
         loopbackClient=new OkHttpClient.Builder().addInterceptor(chain->{
             okhttp3.Request request=chain.request();
-            if(!HOST.equals(request.url().host())) throw new IOException("Unexpected outbound host");
+            if(!HOST.equals(request.url().host()) && !FIRST_PARTY_HOST.equals(request.url().host()))
+                throw new IOException("Unexpected outbound host");
             String query=request.url().encodedQuery();
-            return chain.proceed(request.newBuilder()
+            var response=chain.proceed(request.newBuilder()
                 .url(server.url(request.url().encodedPath()+(query==null ? "" : "?"+query))).build());
+            // Restore the logical HTTPS origin while keeping all traffic and redirects on loopback.
+            var logicalUrl=request.url().newBuilder().encodedPath(response.request().url().encodedPath())
+                    .encodedQuery(response.request().url().encodedQuery()).build();
+            return response.newBuilder().request(request.newBuilder().url(logicalUrl).build()).build();
         }).build();
         clientField.set(null, loopbackClient);
         controller=new MastodonAPIController(null);
@@ -114,7 +120,12 @@ public class AppVersionReportingHttpTest {
 
     private List<Status> submit(MastodonAPIRequest<List<Status>> request, MockResponse response,
                                 boolean conflict, Token token, boolean expectError) throws Exception {
-        field(MastodonAPIRequest.class, "domain").set(request, HOST);
+        return submit(request,response,conflict,token,expectError,HOST);
+    }
+
+    private List<Status> submit(MastodonAPIRequest<List<Status>> request, MockResponse response,
+                                boolean conflict, Token token, boolean expectError, String host) throws Exception {
+        field(MastodonAPIRequest.class, "domain").set(request, host);
         request.token=token;
         if(conflict) request.headers=Map.of(
             "user-agent", "Mozilla/5.0 caller", "USER-AGENT", "OtherNative/999",
@@ -151,6 +162,7 @@ public class AppVersionReportingHttpTest {
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);
         while(!done.get() && System.nanoTime()<deadline) { ShadowLooper.idleMainLooper(); Thread.sleep(10); }
         assertTrue("Response callback must complete", done.get());
+        lastError=error.get();
         if(expectError) { assertNotNull(error.get()); assertNull(result.get()); }
         else { assertNull("Response must parse and validate: "+error.get(), error.get()); assertNotNull(result.get()); }
         return result.get();
@@ -248,6 +260,50 @@ public class AppVersionReportingHttpTest {
         submit(onlyNotice, new MockResponse().setBody("["+NOTICE+"]"), false, null, false);
         assertNull(onlyNotice.getNextMaxID());
     }
+    @Test public void firstPartyFeedDistinguishesNormalEmptyPartialAndShutdown() throws Exception {
+        GetAllTimeline normal=new GetAllTimeline(null,20);
+        assertTrue(submit(normal,new MockResponse().setBody("[]"),false,null,false,FIRST_PARTY_HOST).isEmpty());
+        assertEquals(GetAllTimeline.NBWSource.NORMAL,normal.getNBWSource());
+
+        GetAllTimeline degraded=new GetAllTimeline(null,20);
+        submit(degraded,new MockResponse().setBody("["+NOTICE+"]").setHeader("X-ABDL-Timeline-Degraded","nbw"),false,null,false,FIRST_PARTY_HOST);
+        assertEquals(GetAllTimeline.NBWSource.DEGRADED,degraded.getNBWSource());
+
+        GetAllTimeline unavailable=new GetAllTimeline(null,20);
+        submit(unavailable,new MockResponse().setResponseCode(503).setHeader("X-ABDL-NBW-Policy","unavailable")
+                .setBody("{\"error\":\"Temporarily unavailable\"}"),false,null,true,FIRST_PARTY_HOST);
+        assertEquals(GetAllTimeline.NBWSource.DEGRADED,unavailable.getNBWSource());
+        assertNull(unavailable.getNextMaxID());
+
+        GetAllTimeline disabled=new GetAllTimeline(null,20);
+        submit(disabled,new MockResponse().setBody("[]").setHeader("X-ABDL-NBW-Policy","local-only")
+                .setHeader("Link","<https://api.abdl-space.top/api/v1/timelines/all?max_id=local-continuation>; rel=\"next\""),false,null,false,FIRST_PARTY_HOST);
+        assertEquals(GetAllTimeline.NBWSource.DISABLED,disabled.getNBWSource());
+        assertEquals("local-continuation",disabled.getNextMaxID());
+    }
+
+    @Test public void onlyExactFirstPartyResetContractCreatesATypedError() throws Exception {
+        String body="{\"error\":\"Expired\",\"code\":\"NBW_FEED_CURSOR_RESET\"}";
+        submit(new GetAllTimeline("expired",20),new MockResponse().setResponseCode(409)
+                .setHeader("X-ABDL-Timeline-Reset","nbw").setBody(body),false,null,true,FIRST_PARTY_HOST);
+        assertTrue(lastError instanceof GetAllTimeline.CursorResetError);
+        submit(new GetAllTimeline("expired",20),new MockResponse().setResponseCode(409).setBody(body),false,null,true,FIRST_PARTY_HOST);
+        assertFalse(lastError instanceof GetAllTimeline.CursorResetError);
+        submit(new GetAllTimeline("expired",20),new MockResponse().setResponseCode(409)
+                .setHeader("X-ABDL-Timeline-Reset","nbw").setBody("{\"error\":\"Conflict\"}"),false,null,true,FIRST_PARTY_HOST);
+        assertFalse(lastError instanceof GetAllTimeline.CursorResetError);
+        submit(new GetAllTimeline("expired",20),new MockResponse().setResponseCode(503)
+                .setHeader("X-ABDL-Timeline-Reset","nbw").setBody(body),false,null,true,FIRST_PARTY_HOST);
+        assertFalse(lastError instanceof GetAllTimeline.CursorResetError);
+        submit(new GetAllTimeline("expired",20),new MockResponse().setResponseCode(409)
+                .setHeader("X-ABDL-Timeline-Reset","nbw").setBody(body),false,null,true);
+        assertFalse(lastError instanceof GetAllTimeline.CursorResetError);
+        server.enqueue(new MockResponse().setResponseCode(302).setHeader("Location","/api/v1/timelines/all"));
+        submit(new GetAllTimeline("expired",20),new MockResponse().setResponseCode(409)
+                .setHeader("X-ABDL-Timeline-Reset","nbw").setBody(body),false,null,true,FIRST_PARTY_HOST);
+        assertFalse(lastError instanceof GetAllTimeline.CursorResetError);
+    }
+
     @Test public void allTimelineRejectsObjectEnvelope() throws Exception {
         submit(new GetAllTimeline(null, 20), new MockResponse().setBody("{\"statuses\":["+NOTICE+"],\"next_max_id\":\"99\"}"), false, null, true);
     }

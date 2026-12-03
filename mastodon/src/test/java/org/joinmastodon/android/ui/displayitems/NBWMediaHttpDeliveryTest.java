@@ -172,6 +172,22 @@ public class NBWMediaHttpDeliveryTest{
 		assertEquals("View, list and decode witness share each real scoped HTTP transfer",2,server.getRequestCount());
 	}
 
+	@Test public void listGridRequestsFollowViewportAndKeepPreviewUrl() throws Exception{
+		String preview="https://firstparty.offline.example.test"+uniquePath();
+		try(DeliveryProbe probe=new DeliveryProbe(preview,false)){
+			assertNull(probe.item.getImageRequest(0,0));
+			ImageLoaderRequest narrow=probe.item.getImageRequest(0,260);
+			ImageLoaderRequest wide=probe.item.getImageRequest(0,440);
+			assertNotNull(narrow); assertNotNull(wide);
+			assertSame(wide,probe.item.getImageRequest(0,440));
+			assertTrue(narrow.desiredMaxWidth<wide.desiredMaxWidth);
+			assertTrue(wide.desiredMaxWidth<probe.item.getImageRequest(0).desiredMaxWidth);
+			assertEquals(preview,((UrlImageLoaderRequest)narrow).uri.toString());
+			assertEquals(preview,((UrlImageLoaderRequest)wide).uri.toString());
+			assertEquals(0,server.getRequestCount());
+		}
+	}
+
 	@Test public void inFlightRealHttpDecodeCannotDeliverAfterSameUriRevisionRoutingOrPolicyRevocation() throws Exception{
 		assertLateDeliveryRejected("same-uri-revision",()->endpoints.publish("primary","changed-revision","full"));
 		assertLateDeliveryRejected("changed-origin",()->endpoints.publish("backup","changed-origin","full"));

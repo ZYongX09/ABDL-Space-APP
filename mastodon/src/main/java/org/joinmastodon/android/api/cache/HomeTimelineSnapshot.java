@@ -47,7 +47,7 @@ public final class HomeTimelineSnapshot{
 	}
 
 	/** Filter ordinary public content recursively; never truncate a serialized status or invent a cursor. */
-	public static String encode(List<Status> posts, String nextMaxID, String identity, long now, boolean canReadNBW){
+	public static String encode(List<Status> posts, String nextMaxID, String identity, long now){
 		if(posts==null || !validCursor(nextMaxID)) return null;
 		JsonObject root=new JsonObject();
 		root.addProperty("format", FORMAT);
@@ -58,7 +58,7 @@ public final class HomeTimelineSnapshot{
 		Set<String> ids=new HashSet<>();
 		for(Status post:posts){
 			if(entries.size()==MAX_POSTS) break;
-			if(!safe(post, canReadNBW, 0) || !ids.add(post.id)) continue;
+			if(!safe(post,0) || !ids.add(post.id)) continue;
 			try{
 				JsonObject json=MastodonAPIController.gson.toJsonTree(post).getAsJsonObject();
 				removePrivateAccountFields(json);
@@ -75,7 +75,7 @@ public final class HomeTimelineSnapshot{
 	}
 
 	/** One bad entry invalidates the complete head, even if it would have been offscreen. */
-	public static HomeTimelineSnapshot decode(String json, String identity, long now, boolean canReadNBW){
+	public static HomeTimelineSnapshot decode(String json, String identity, long now){
 		if(json==null || bytes(json)>MAX_UTF8_BYTES || !boundedJson(json)) return null;
 		try{
 			JsonObject root=JsonParser.parseString(json).getAsJsonObject();
@@ -96,15 +96,17 @@ public final class HomeTimelineSnapshot{
 			for(JsonElement entry:entries){
 				if(!entry.isJsonObject() || bytes(entry.toString())>MAX_POST_UTF8_BYTES) return null;
 				Status status=MastodonAPIController.gson.fromJson(entry, Status.class);
-				if(!safe(status, canReadNBW, 0) || !ids.add(status.id)) return null;
+				// Older mixed snapshots may contain NBW rows. Never replay them on a cold start.
+				if(status!=null && status.containsNBWRemoteContent()) continue;
+				if(!safe(status,0) || !ids.add(status.id)) return null;
 				status.postprocess();
 				posts.add(status);
 			}
-			return new HomeTimelineSnapshot(posts, next, savedAt);
+			return posts.isEmpty() ? null : new HomeTimelineSnapshot(posts,next,savedAt);
 		}catch(Exception malformed){ return null; }
 	}
 
-	private static boolean safe(Status status, boolean canReadNBW, int depth){
+	private static boolean safe(Status status, int depth){
 		if(status==null || depth>MAX_STATUS_DEPTH || status.id==null || status.id.isBlank()
 				|| status.uri==null || status.createdAt==null || status.account==null
 				|| status.account.id==null || status.account.id.isBlank() || status.account.username==null || status.account.acct==null
@@ -112,9 +114,9 @@ public final class HomeTimelineSnapshot{
 				|| status.visibility!=StatusPrivacy.PUBLIC && status.visibility!=StatusPrivacy.UNLISTED
 				|| status.advertisement!=null || status.friendRequest!=null || status.friendCard!=null
 				|| status.novel!=null || status.albumUpdate!=null || status.account.moved!=null) return false;
-		if(!canReadNBW && (status.id.startsWith("nbw_") || status.account.id.startsWith("nbw_"))) return false;
-		if(status.reblog!=null && !safe(status.reblog, canReadNBW, depth+1)) return false;
-		return status.quote==null || status.quote.quotedStatus==null || safe(status.quote.quotedStatus, canReadNBW, depth+1);
+		if(depth==0 && status.containsNBWRemoteContent()) return false;
+		if(status.reblog!=null && !safe(status.reblog,depth+1)) return false;
+		return status.quote==null || status.quote.quotedStatus==null || safe(status.quote.quotedStatus,depth+1);
 	}
 
 	private static void removePrivateAccountFields(JsonObject status){

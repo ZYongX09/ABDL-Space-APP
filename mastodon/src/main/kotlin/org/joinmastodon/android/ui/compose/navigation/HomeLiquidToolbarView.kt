@@ -22,14 +22,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,19 +44,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -66,11 +63,14 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.res.dimensionResource
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
@@ -112,13 +112,10 @@ data class HomeToolbarMenuItem(
 	@DrawableRes val iconRes: Int,
 )
 
-/**
- * 发帖菜单面板几何：面板宽度 200dp，外层定宽包裹使其水平居中于发帖圆钮
- * （圆钮宽 48dp、右缘距屏幕 116dp，圆钮中心距屏幕右缘 140dp；包裹右缘 = 140 - 200/2 = 40dp）。
- * 展开高度与行布局同其他菜单一致，无额外顶部空玻璃。
- */
+private const val TOOLBAR_MENU_WIDTH_DP = 248
 private const val COMPOSE_MENU_WIDTH_DP = 200
-private const val COMPOSE_MENU_END_PADDING_DP = 40
+// Use the same end inset as More for the expanded panel without moving the closed button into its space.
+private const val COMPOSE_ALIGNMENT_BIAS = 1f - 2f * (TOOLBAR_ACTION_SIZE_DP + TOOLBAR_ACTION_GAP_DP) / (COMPOSE_MENU_WIDTH_DP - TOOLBAR_ACTION_SIZE_DP)
 
 data class HomeToolbarComposeMenuItem @JvmOverloads constructor(
 	val id: Int,
@@ -148,12 +145,14 @@ class HomeLiquidToolbarController(
 	private var pendingMenuPageState by mutableStateOf(HomeToolbarMenuPage.NONE)
 	private var highlightedMenuIndexState by mutableStateOf<Int?>(null)
 	private var menuOpenListener: Consumer<Boolean>? = null
+	private var backStateListener: Runnable? = null
 	private var contentTouchTarget: View? = null
 	private var outsideGestureDown: MotionEvent? = null
 	private var forwardingOutsideGesture = false
 	private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 	private val leadingGlassBounds = RectF()
 	private val glassCoordinates = arrayOfNulls<LayoutCoordinates>(3)
+	private var toolbarLayoutDirection = LayoutDirection.Ltr
 	/** The leading pill is dispatched by the full-screen host, so its press feeds this channel. */
 	internal val leadingPress = GlassPressInput()
 	private var leadingGlassTouch = false
@@ -303,18 +302,22 @@ class HomeLiquidToolbarController(
 		composeMenuState = items
 	}
 	fun closeMenu() {
+		val wasOpen = hasBackAction()
 		val wasPending = pendingMenuPageState!=HomeToolbarMenuPage.NONE
 		pendingMenuPageState = HomeToolbarMenuPage.NONE
 		menuPageState = HomeToolbarMenuPage.NONE
 		if(wasPending) menuOpenListener?.accept(false)
+		if(wasOpen) backStateListener?.run()
 	}
 	private fun requestMenu(page: HomeToolbarMenuPage) {
 		if(menuPageState!=HomeToolbarMenuPage.NONE) {
 			menuPageState = page
 			return
 		}
+		if(pendingMenuPageState==page) return
 		pendingMenuPageState = page
 		menuOpenListener?.accept(true)
+		backStateListener?.run()
 		view.postOnAnimation {
 			if(pendingMenuPageState==page) {
 				menuPageState = page
@@ -333,28 +336,31 @@ class HomeLiquidToolbarController(
 		target.dispatchTouchEvent(event)
 		event.recycle()
 	}
-private fun isMenuVisible(): Boolean = menuPageState!=HomeToolbarMenuPage.NONE || pendingMenuPageState!=HomeToolbarMenuPage.NONE
-		private fun isInsideActiveGlass(x: Float, y: Float): Boolean {
-			val density = view.resources.displayMetrics.density
-			val activePage = menuPageState.takeIf { it!=HomeToolbarMenuPage.NONE } ?: pendingMenuPageState
-			val top = statusBarInsetState + ToolbarMenuGeometry.TOP_OFFSET_DP * density
-			val rowCount = when(activePage) {
-				HomeToolbarMenuPage.TIMELINES -> timelinesState.size
-				HomeToolbarMenuPage.COMPOSE -> composeMenuState.size
-				HomeToolbarMenuPage.ROOT -> rootMenuState.size
-				HomeToolbarMenuPage.LISTS -> listsState.size + 1
-				HomeToolbarMenuPage.HASHTAGS -> hashtagsState.size + 1
-				HomeToolbarMenuPage.NONE -> 1
-			}
-			val bottom = top + ToolbarMenuGeometry.heightDp(rowCount) * density
-			if(y !in top..bottom) return false
-			return when(activePage) {
-				HomeToolbarMenuPage.TIMELINES -> x in 12f*density..260f*density
-				HomeToolbarMenuPage.COMPOSE -> x in view.width-(COMPOSE_MENU_END_PADDING_DP + COMPOSE_MENU_WIDTH_DP)*density..view.width-COMPOSE_MENU_END_PADDING_DP*density
-				HomeToolbarMenuPage.ROOT, HomeToolbarMenuPage.LISTS, HomeToolbarMenuPage.HASHTAGS -> x in view.width-260f*density..view.width-12f*density
-				HomeToolbarMenuPage.NONE -> false
-			}
+	private fun isMenuVisible(): Boolean = menuPageState!=HomeToolbarMenuPage.NONE || pendingMenuPageState!=HomeToolbarMenuPage.NONE
+
+	private fun isInsideActiveGlass(x: Float, y: Float): Boolean {
+		val density = view.resources.displayMetrics.density
+		val activePage = menuPageState.takeIf { it!=HomeToolbarMenuPage.NONE } ?: pendingMenuPageState
+		val top = statusBarInsetState + ToolbarMenuGeometry.TOP_OFFSET_DP * density
+		val rowCount = when(activePage) {
+			HomeToolbarMenuPage.TIMELINES -> timelinesState.size
+			HomeToolbarMenuPage.COMPOSE -> composeMenuState.size
+			HomeToolbarMenuPage.ROOT -> rootMenuState.size
+			HomeToolbarMenuPage.LISTS -> listsState.size + 1
+			HomeToolbarMenuPage.HASHTAGS -> hashtagsState.size + 1
+			HomeToolbarMenuPage.NONE -> 0
 		}
+		if(y !in top..(top + ToolbarMenuGeometry.heightDp(rowCount) * density)) return false
+		val fromStart = if(toolbarLayoutDirection==LayoutDirection.Rtl) view.width - x else x
+		val fromEnd = view.width - fromStart
+		return when(activePage) {
+			HomeToolbarMenuPage.TIMELINES -> fromStart in TOOLBAR_EDGE_DP*density..(TOOLBAR_EDGE_DP + TOOLBAR_MENU_WIDTH_DP)*density
+			HomeToolbarMenuPage.COMPOSE -> fromEnd in TOOLBAR_EDGE_DP*density..(TOOLBAR_EDGE_DP + COMPOSE_MENU_WIDTH_DP)*density
+			HomeToolbarMenuPage.ROOT, HomeToolbarMenuPage.LISTS, HomeToolbarMenuPage.HASHTAGS -> fromEnd in TOOLBAR_EDGE_DP*density..(TOOLBAR_EDGE_DP + TOOLBAR_MENU_WIDTH_DP)*density
+			HomeToolbarMenuPage.NONE -> false
+		}
+	}
+
 	private fun activateComposeItem(index: Int) {
 		composeMenuState.getOrNull(index)?.let { item ->
 			closeMenu()
@@ -372,12 +378,15 @@ private fun isMenuVisible(): Boolean = menuPageState!=HomeToolbarMenuPage.NONE |
 		}
 	}
 	fun setMenuOpenListener(listener: Consumer<Boolean>?) { menuOpenListener = listener }
+	fun setBackStateListener(listener: Runnable?) { backStateListener = listener }
+	fun hasBackAction(): Boolean = shouldConsumeToolbarBack(menuPageState!=HomeToolbarMenuPage.NONE, pendingMenuPageState!=HomeToolbarMenuPage.NONE)
 	fun onBackPressed(): Boolean {
-		if(!shouldConsumeToolbarBack(menuPageState!=HomeToolbarMenuPage.NONE, pendingMenuPageState!=HomeToolbarMenuPage.NONE)) return false
+		if(!hasBackAction()) return false
 		closeMenu()
 		return true
 	}
 	fun dispose() {
+		backStateListener = null
 		view.removeCallbacks(markLeadingLongPress)
 		leadingGlassVelocityTracker?.recycle()
 		leadingGlassVelocityTracker = null
@@ -397,21 +406,22 @@ private fun isMenuVisible(): Boolean = menuPageState!=HomeToolbarMenuPage.NONE |
 		val textMeasurer = rememberTextMeasurer()
 		val topInset = with(density) { statusBarInsetState.toDp() }
 		val currentTimeline = timelinesState.getOrNull(selectedTimelineState)
-		val leadingTitle = if(showNewPostsState) view.context.getString(R.string.see_new_posts) else currentTimeline?.title.orEmpty()
-		val measuredLeadingWidth = with(density) {
-			textMeasurer.measure(
-				text = leadingTitle,
-				style = androidx.compose.ui.text.TextStyle(fontSize = visualSpec.titleTextSp.sp, fontWeight = FontWeight.Medium),
-			).size.width.toDp().value
-		}
-		val brandSize = dimensionResource(R.dimen.home_brand_logo_size)
-		val viewportWidth = LocalConfiguration.current.screenWidthDp.dp
-		val leadingMaxWidth = (viewportWidth / 2 - brandSize / 2 - 16.dp).coerceAtLeast(80.dp)
-		val leadingClosedWidth by androidx.compose.animation.core.animateDpAsState(
-			targetValue = homeToolbarCollapsedWidthDp(measuredLeadingWidth).dp.coerceAtMost(leadingMaxWidth),
-			animationSpec = spring(dampingRatio = motionSpec.dampingRatio, stiffness = motionSpec.stiffness),
-			label = "leadingToolbarWidth",
-		)
+		val showChevron = !showNewPostsState
+		val leadingTitle = if(showChevron) currentTimeline?.title.orEmpty() else stringResource(R.string.see_new_posts)
+		val leadingStyle = MiuixTheme.textStyles.main.copy(fontSize = visualSpec.titleTextSp.sp, fontWeight = FontWeight.Medium)
+		val titleWidthPx = textMeasurer.measure(
+			text = leadingTitle,
+			style = leadingStyle,
+			maxLines = 1,
+			softWrap = false,
+		).size.width
+		val direction = LocalLayoutDirection.current
+		SideEffect { toolbarLayoutDirection = direction }
+		val actionSize = TOOLBAR_ACTION_SIZE_DP.dp
+		val edge = TOOLBAR_EDGE_DP.dp
+		val toolbarTop = topInset + ToolbarMenuGeometry.TOP_OFFSET_DP.dp
+		val composeLabel = stringResource(R.string.new_post)
+		val moreLabel = stringResource(R.string.more_options)
 		val menuItems = when(menuPageState) {
 			HomeToolbarMenuPage.TIMELINES -> timelinesState.map { HomeToolbarMenuItem(it.id, it.title, it.iconRes) }
 			HomeToolbarMenuPage.COMPOSE -> composeMenuState.map { HomeToolbarMenuItem(it.id, it.title, 0) }
@@ -430,38 +440,42 @@ private fun isMenuVisible(): Boolean = menuPageState!=HomeToolbarMenuPage.NONE |
 			),
 			label = "toolbarMenuScrim",
 		)
-		Box(
+		BoxWithConstraints(
 			modifier = Modifier
 				.fillMaxSize()
 				.onGloballyPositioned { backdrop.updateOriginInWindow(it.positionInWindow()) },
 		) {
-			if(!menuVisible) Image(
-				painter = painterResource(R.drawable.abdl_icon),
-				contentDescription = null,
-				modifier = Modifier.align(Alignment.TopCenter)
-					.padding(top = topInset + ToolbarMenuGeometry.TOP_OFFSET_DP.dp + (48.dp - brandSize) / 2)
-					.size(brandSize)
-					.drawWithContent {
-						// Center the ink, not the whitespace in the original SVG artboard.
-						translate(-size.width * .0055f, size.height * .004f) { this@drawWithContent.drawContent() }
-					},
+			// Match Compose's per-child pixel rounding, and use the real split-window width.
+			val roundDp: (Int) -> Int = { with(density) { it.dp.roundToPx() } }
+			val maxLeadingPx = homeToolbarLeadingMaxWidthPx(constraints.maxWidth, roundDp)
+			val targetLeadingPx = homeToolbarCollapsedWidthPx(titleWidthPx, showChevron, maxLeadingPx, roundDp)
+			val leadingMaxWidth = with(density) { maxLeadingPx.toDp() }
+			val leadingTargetWidth = with(density) { targetLeadingPx.toDp() }
+			val animatedLeadingWidth by androidx.compose.animation.core.animateDpAsState(
+				targetValue = leadingTargetWidth,
+				animationSpec = spring(dampingRatio = motionSpec.dampingRatio, stiffness = motionSpec.stiffness),
+				label = "leadingToolbarWidth",
 			)
+			// A new, longer title should not be ellipsized while the old width catches up.
+			val leadingClosedWidth = animatedLeadingWidth.coerceIn(leadingTargetWidth, leadingMaxWidth)
 			Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = scrimAlpha)))
 			val leadingExpanded = menuPageState==HomeToolbarMenuPage.TIMELINES
 			MorphingGlassContainer(
 				expanded = leadingExpanded,
 				closedWidth = leadingClosedWidth,
-				closedHeight = 48.dp,
-				expandedWidth = 248.dp,
+				closedHeight = actionSize,
+				expandedWidth = TOOLBAR_MENU_WIDTH_DP.dp,
+				minClosedContentWidth = leadingTargetWidth,
 				expandedHeight = ToolbarMenuGeometry.heightDp(timelinesState.size).dp,
 				backdrop = backdrop,
-				anchorFractionX = 0f,
+				anchorFractionX = if(direction==LayoutDirection.Ltr) 0f else 1f,
 				selectionItemCount = menuItems.size,
 				enableDragSelection = shouldInstallToolbarDragRecognizer(isLeading = true),
 				shouldExpandFromClosed = { _, _ -> false },
 				onExpansionRequested = { requestMenu(HomeToolbarMenuPage.TIMELINES) },
 				onClosedTap = { _, _ -> },
-				modifier = Modifier.zIndex(toolbarGlassZIndex(leadingExpanded)).align(Alignment.TopStart).padding(top = topInset + ToolbarMenuGeometry.TOP_OFFSET_DP.dp, start = 12.dp),
+				modifier = Modifier.zIndex(toolbarGlassZIndex(leadingExpanded)).align(Alignment.TopStart)
+					.padding(top = toolbarTop, start = edge).testTag("home-liquid-leading"),
 				onExpansionStarted = {},
 				onExpansionFinished = { open -> if(!open && menuPageState==HomeToolbarMenuPage.NONE) menuOpenListener?.accept(false) },
 				onClick = { if(showNewPostsState) onNewPosts.run() else requestMenu(HomeToolbarMenuPage.TIMELINES) },
@@ -472,20 +486,21 @@ private fun isMenuVisible(): Boolean = menuPageState!=HomeToolbarMenuPage.NONE |
 				onLayoutCoordinates = { glassCoordinates[0] = it },
 				pressInput = leadingPress,
 				closedContent = {
-					Row(Modifier.height(48.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-					ResourceIcon(if(showNewPostsState) R.drawable.ic_fluent_arrow_up_16_filled else currentTimeline?.iconRes ?: R.drawable.ic_fluent_home_24_regular, 24, contentColor)
-					Spacer(Modifier.width(8.dp))
-					Text(
-						text = leadingTitle,
-						fontSize = visualSpec.titleTextSp.sp,
-						fontWeight = FontWeight.Medium,
-						maxLines = 1,
-						overflow = TextOverflow.Ellipsis,
-					)
-						if(!showNewPostsState) {
-						Spacer(Modifier.width(6.dp))
-						ResourceIcon(R.drawable.ic_fluent_chevron_down_16_filled, 18, contentColor)
-					}
+					Row(Modifier.height(actionSize).padding(horizontal = edge), verticalAlignment = Alignment.CenterVertically) {
+						ResourceIcon(if(showChevron) currentTimeline?.iconRes ?: R.drawable.ic_fluent_home_24_regular else R.drawable.ic_fluent_arrow_up_16_filled, TOOLBAR_LEADING_ICON_DP, contentColor)
+						Spacer(Modifier.width(TOOLBAR_TITLE_GAP_DP.dp))
+						Text(
+							text = leadingTitle,
+							modifier = Modifier.weight(1f, fill = false).testTag("home-liquid-leading-title"),
+							style = leadingStyle,
+							maxLines = 1,
+							softWrap = false,
+							overflow = TextOverflow.Ellipsis,
+						)
+						if(showChevron) {
+							Spacer(Modifier.width(TOOLBAR_CHEVRON_GAP_DP.dp))
+							ResourceIcon(R.drawable.ic_fluent_chevron_down_16_filled, TOOLBAR_CHEVRON_DP, contentColor)
+						}
 					}
 				},
 				expandedContent = {
@@ -498,21 +513,22 @@ private fun isMenuVisible(): Boolean = menuPageState!=HomeToolbarMenuPage.NONE |
 			val trailingHasBack = menuPageState==HomeToolbarMenuPage.LISTS || menuPageState==HomeToolbarMenuPage.HASHTAGS
 			MorphingGlassContainer(
 				expanded = trailingExpanded,
-				closedWidth = 48.dp,
-				closedHeight = 48.dp,
-				expandedWidth = 248.dp,
+				closedWidth = actionSize,
+				closedHeight = actionSize,
+				expandedWidth = TOOLBAR_MENU_WIDTH_DP.dp,
 				expandedHeight = ToolbarMenuGeometry.heightDp(trailingRows).dp,
 				backdrop = backdrop,
-				anchorFractionX = 1f,
+				anchorFractionX = if(direction==LayoutDirection.Ltr) 1f else 0f,
 				selectionItemCount = trailingRows,
 				enableDragSelection = shouldInstallToolbarDragRecognizer(isLeading = false),
 				shouldExpandFromClosed = { _, _ -> true },
 				onExpansionRequested = { requestMenu(HomeToolbarMenuPage.ROOT) },
 				onClosedTap = { _, _ -> requestMenu(HomeToolbarMenuPage.ROOT) },
-				modifier = Modifier.zIndex(toolbarGlassZIndex(trailingExpanded)).align(Alignment.TopEnd).padding(top = topInset + ToolbarMenuGeometry.TOP_OFFSET_DP.dp, end = 12.dp),
+				modifier = Modifier.zIndex(toolbarGlassZIndex(trailingExpanded)).align(Alignment.TopEnd)
+					.padding(top = toolbarTop, end = edge).semantics { if(!trailingExpanded) contentDescription = moreLabel },
 				onExpansionStarted = {},
 				onExpansionFinished = { open -> if(!open && menuPageState==HomeToolbarMenuPage.NONE) menuOpenListener?.accept(false) },
-				onClick = {},
+				onClick = { if(!trailingExpanded) requestMenu(HomeToolbarMenuPage.ROOT) },
 				onSelectionChanged = { highlightedMenuIndexState = it },
 				onSelectionConfirmed = { rawIndex ->
 					val hasBack = trailingHasBack
@@ -531,43 +547,42 @@ private fun isMenuVisible(): Boolean = menuPageState!=HomeToolbarMenuPage.NONE |
 				expandedContent = { MenuContent(menuPageState, highlightedMenuIndexState) },
 			)
 
-			// 发帖按钮：与"更多菜单"使用同一形态变化组件（MorphingGlassContainer）。
-			// 外层定宽包裹使容器水平居中于发帖圆钮：闭态即圆钮本身（原位），
-			// 展开时玻璃以按钮中心为锚对称膨胀并向下生长，菜单行落在按钮正下方；
-			// 更多菜单则是右缘锚定、向按钮左下方展开。
+			// The same bias positions the closed button and anchors the morph on its press point.
 			val composeExpanded = menuPageState==HomeToolbarMenuPage.COMPOSE || pendingMenuPageState==HomeToolbarMenuPage.COMPOSE
 			val composeMenuRows = composeMenuState.size
+			val composeAnchor = (1f + (if(direction==LayoutDirection.Ltr) COMPOSE_ALIGNMENT_BIAS else -COMPOSE_ALIGNMENT_BIAS)) / 2f
 			Box(
 				Modifier
 					.zIndex(toolbarGlassZIndex(composeExpanded))
 					.align(Alignment.TopEnd)
-					.padding(top = topInset + ToolbarMenuGeometry.TOP_OFFSET_DP.dp, end = COMPOSE_MENU_END_PADDING_DP.dp)
+					.padding(top = toolbarTop, end = edge)
 					.width(COMPOSE_MENU_WIDTH_DP.dp)
 			) {
 				MorphingGlassContainer(
 					expanded = composeExpanded,
-					closedWidth = 48.dp,
-					closedHeight = 48.dp,
+					closedWidth = actionSize,
+					closedHeight = actionSize,
 					expandedWidth = COMPOSE_MENU_WIDTH_DP.dp,
 					expandedHeight = ToolbarMenuGeometry.heightDp(composeMenuRows).dp,
 					backdrop = backdrop,
-					anchorFractionX = 0.5f,
+					anchorFractionX = composeAnchor,
 					selectionItemCount = composeMenuRows,
 					enableDragSelection = shouldInstallToolbarDragRecognizer(isLeading = false),
 					shouldExpandFromClosed = { _, _ -> true },
 					onExpansionRequested = { requestMenu(HomeToolbarMenuPage.COMPOSE) },
 					onClosedTap = { _, _ -> requestMenu(HomeToolbarMenuPage.COMPOSE) },
-					modifier = Modifier.align(Alignment.TopCenter),
+					modifier = Modifier.align(BiasAlignment(horizontalBias = COMPOSE_ALIGNMENT_BIAS, verticalBias = -1f))
+						.semantics { if(!composeExpanded) contentDescription = composeLabel },
 					onExpansionStarted = {},
 					onExpansionFinished = { open -> if(!open && menuPageState==HomeToolbarMenuPage.NONE) menuOpenListener?.accept(false) },
-					onClick = {},
+					onClick = { if(!composeExpanded) requestMenu(HomeToolbarMenuPage.COMPOSE) },
 					onSelectionChanged = { highlightedMenuIndexState = it },
 					onSelectionConfirmed = { index -> activateComposeItem(index) },
 					onUpwardFling = { closeMenu() },
 					onBoundsChanged = { _, _ -> },
 					onLayoutCoordinates = { glassCoordinates[2] = it },
 					closedContent = {
-						Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+						Box(Modifier.size(actionSize), contentAlignment = Alignment.Center) {
 							ResourceIcon(R.drawable.ic_fluent_edit_24_regular, 24, contentColor)
 						}
 					},

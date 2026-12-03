@@ -17,6 +17,7 @@ import org.joinmastodon.android.api.requests.nbw.NBWLoginRequest;
 import org.joinmastodon.android.auth.AuthSessionInstaller;
 import org.joinmastodon.android.auth.NBWLoginFlow;
 import org.joinmastodon.android.security.AppSecurity;
+import org.joinmastodon.android.ui.navigation.ActivityBackAction;
 import org.joinmastodon.android.ui.utils.UiUtils;
 
 import androidx.annotation.Nullable;
@@ -38,6 +39,7 @@ public class NBWLoginActivity extends Activity{
 	private int preflightGeneration;
 	private org.joinmastodon.android.api.session.NBWForumOptionsRepository.Cancelable endpointSubscription;
 	private final Runnable expiry=this::render;
+	private Runnable unregisterBack;
 
 	/** Called only by OAuthActivity after strict URI validation and a live in-process pending check. */
 	public static Intent completionIntent(Activity activity, long generation){
@@ -53,6 +55,7 @@ public class NBWLoginActivity extends Activity{
 		status=findViewById(R.id.nbw_login_status); retry=findViewById(R.id.nbw_login_retry); progress=findViewById(R.id.nbw_login_progress);
 		findViewById(R.id.nbw_login_cancel).setOnClickListener(v->cancel());
 		retry.setOnClickListener(v->AppSecurity.runAfterUnlock(this, this::retry));
+		unregisterBack=ActivityBackAction.register(this, this::cancel);
 		endpointSubscription=org.joinmastodon.android.api.session.NBWEndpointsRepository.getInstance().observe(snapshot->{
 			if(handle!=null && !terminal && !flow.isCurrent(handle)) runOnUiThread(()->fail(R.string.nbw_login_expired));
 		});
@@ -202,6 +205,7 @@ public class NBWLoginActivity extends Activity{
 		super.onSaveInstanceState(state);
 	}
 	@Override protected void onDestroy(){
+		if(unregisterBack!=null) unregisterBack.run();
 		handler.removeCallbacks(expiry); preflightGeneration++;
 		if(endpointSubscription!=null) endpointSubscription.cancel();
 		org.joinmastodon.android.api.session.NBWEndpointsRepository.getInstance().leaveForeground(this);

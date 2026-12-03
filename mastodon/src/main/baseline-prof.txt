@@ -1,3 +1,36 @@
+# ABDL Space ART Baseline Profile: manually seeded from source, not sampled on a device.
+# New business entries use exact methods, not compiler-generated callback names.
+
+# Preserve the existing Compose coverage while adding the Java startup/feed path.
 Lorg/joinmastodon/android/fragments/settings/ComposeAboutActivity;
 Lorg/joinmastodon/android/fragments/settings/ComposeAboutActivity**;
 Lorg/joinmastodon/android/ui/compose/**;
+
+# Cold launch through MainActivity: context, home routing, and first destination draw.
+HSLorg/joinmastodon/android/MainActivity;->attachBaseContext(Landroid/content/Context;)V
+HSLorg/joinmastodon/android/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSLorg/joinmastodon/android/MainActivity;->restartHomeFragment()V
+HSLorg/joinmastodon/android/MainActivity;->checkStartupDestination()Z
+HSLorg/joinmastodon/android/MainActivity;->onFirstDestinationDraw()V
+HSLorg/joinmastodon/android/MainActivity;->checkUsableStartupFrame()Z
+
+# Home feed: start the head load, deliver saved history and fresh results, finish the refresh.
+HLorg/joinmastodon/android/fragments/HomeTimelineFragment;->onViewCreated(Landroid/view/View;Landroid/os/Bundle;)V
+HLorg/joinmastodon/android/fragments/HomeTimelineFragment;->startHomeHead(IZZ)V
+HPLorg/joinmastodon/android/fragments/HomeTimelineFragment;->deliverHomeResult(JLjava/lang/Runnable;)V
+HPLorg/joinmastodon/android/fragments/HomeTimelineFragment;->replaceHomeHead(Ljava/util/List;Ljava/lang/String;Z)V
+HPLorg/joinmastodon/android/fragments/HomeTimelineFragment;->onDataLoaded(Ljava/util/List;Z)V
+HPLorg/joinmastodon/android/fragments/HomeTimelineFragment;->finishHomeHead()V
+HPLorg/joinmastodon/android/fragments/HomeTimelineGaps;->onScrolled(Landroidx/recyclerview/widget/RecyclerView;II)V
+HLorg/joinmastodon/android/ui/views/HomeTimelineSkeletonView;->onDraw(Landroid/graphics/Canvas;)V
+
+# Shared list item construction, scroll listener scheduling, and RecyclerView binds.
+HLorg/joinmastodon/android/fragments/BaseStatusListFragment;->onAppendItems(Ljava/util/List;)V
+HPLorg/joinmastodon/android/fragments/BaseStatusListFragment;->scheduleTranslationVisibilityCheck()V
+HPLorg/joinmastodon/android/fragments/BaseStatusListFragment$DisplayItemsAdapter;->onCreateViewHolder(Landroid/view/ViewGroup;I)Lme/grishka/appkit/utils/BindableViewHolder;
+HPLorg/joinmastodon/android/fragments/BaseStatusListFragment$DisplayItemsAdapter;->onBindViewHolder(Lme/grishka/appkit/utils/BindableViewHolder;I)V
+
+# First thread detail: initial view, reply context load, and status display items.
+HPLorg/joinmastodon/android/fragments/ThreadFragment;->onViewCreated(Landroid/view/View;Landroid/os/Bundle;)V
+HPLorg/joinmastodon/android/fragments/ThreadFragment;->doLoadData(II)V
+HPLorg/joinmastodon/android/fragments/ThreadFragment;->buildDisplayItems(Lorg/joinmastodon/android/model/Status;)Ljava/util/List;

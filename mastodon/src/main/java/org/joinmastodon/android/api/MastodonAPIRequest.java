@@ -12,6 +12,7 @@ import com.google.gson.reflect.TypeToken;
 import org.joinmastodon.android.BuildConfig;
 import org.joinmastodon.android.api.session.AccountSession;
 import org.joinmastodon.android.api.session.AccountSessionManager;
+import org.joinmastodon.android.api.session.ContentAccessCoordinator;
 import org.joinmastodon.android.model.BaseModel;
 import org.joinmastodon.android.model.Token;
 
@@ -69,6 +70,17 @@ public abstract class MastodonAPIRequest<T> extends APIRequest<T>{
 		if(protectedContent || this instanceof org.joinmastodon.android.api.requests.GetContentAccess)
 			contentOwner=session.getContentAccessCoordinator().capture();
 		return !protectedContent || contentOwner==null || contentOwner.canDispatch();
+	}
+
+	/** Optional response metadata for a request before it validates its body. */
+	protected void captureResponseHeaders(Response response){}
+
+	protected final boolean isDirectFirstPartyResponse(Response response){
+		Uri origin=getURL();
+		Uri received=Uri.parse(response.request().url().toString());
+		return response.priorResponse()==null && (response.cacheResponse()==null || response.networkResponse()!=null)
+				&& ContentAccessCoordinator.isFirstParty(origin) && ContentAccessCoordinator.isFirstParty(received)
+				&& origin.getHost().equalsIgnoreCase(received.getHost()) && origin.getEncodedPath().equals(received.getEncodedPath());
 	}
 
 	void captureContentAccessHeader(Response response){
@@ -325,7 +337,11 @@ public abstract class MastodonAPIRequest<T> extends APIRequest<T>{
 			callbackDelivered=true;
 			finishRemote();
 			onRequestDone();
-			if(callback!=null) callback.onError(new MastodonErrorResponse.SilentNBWError("NBW operation unavailable", 0, null));
+			if(callback!=null){
+				if(this instanceof org.joinmastodon.android.api.requests.timelines.GetNBWTimeline && err instanceof MastodonErrorResponse response)
+					callback.onError(new MastodonErrorResponse.SilentNBWError("NBW operation unavailable",response.httpStatus,null));
+				else callback.onError(new MastodonErrorResponse.SilentNBWError("NBW operation unavailable",0,null));
+			}
 		});
 	}
 

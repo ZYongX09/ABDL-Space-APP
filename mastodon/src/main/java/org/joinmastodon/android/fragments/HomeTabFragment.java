@@ -119,7 +119,10 @@ public class HomeTabFragment extends MastodonToolbarFragment implements Scrollab
 		int position=pager==null ? 0 : pager.getCurrentItem();
 		return visibleTimelineIndices.isEmpty() ? 0 : visibleTimelineIndices.get(Math.min(position, visibleTimelineIndices.size()-1));
 	}
-	private boolean nbwTimelineVisible(){ return AccountSessionManager.get(accountID).getNBWForumOptionsRepository().getSnapshot().canRead(); }
+	private boolean nbwTimelineVisible(){
+		var snapshot=AccountSessionManager.get(accountID).getNBWForumOptionsRepository().getSnapshot();
+		return snapshot.canRead() || snapshot.canDisplayRemote;
+	}
 	private void updateNBWVisiblePages(){
 		if(pager==null || pager.getAdapter()==null) return;
 		RecyclerView pages=(RecyclerView)pager.getChildAt(0);

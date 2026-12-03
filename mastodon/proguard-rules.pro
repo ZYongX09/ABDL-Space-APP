@@ -56,6 +56,10 @@
 
 -keepattributes LineNumberTable
 -keepattributes Signature
+# StackBackActivity detaches AppKit 1.4.8's unconditional native stack callback.
+-keepclassmembers class me.grishka.appkit.FragmentStackActivity {
+    private java.lang.Object stackOnBackInvokedCallback;
+}
 -keep class com.google.gson.reflect.TypeToken { *; }
 -keep class * extends com.google.gson.reflect.TypeToken
 -keep public class * implements java.lang.reflect.Type

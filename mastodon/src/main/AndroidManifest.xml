@@ -97,11 +97,13 @@
 			android:theme="@style/Theme.Mastodon.AutoLightDark" />
 		<activity
 			android:name=".HumanCheckActivity"
+			android:enableOnBackInvokedCallback="true"
 			android:exported="false"
 			android:theme="@style/Theme.Mastodon.AutoLightDark"
 			android:windowSoftInputMode="stateAlwaysHidden|adjustResize" />
 		<activity
 			android:name=".NBWLoginActivity"
+			android:enableOnBackInvokedCallback="true"
 			android:exported="false"
 			android:launchMode="singleTop"
 			android:theme="@style/Theme.Mastodon.AutoLightDark" />
@@ -128,7 +130,7 @@
 			</intent-filter>
 		</activity>
 		<activity android:name=".ui.seamless.SeamlessDetailActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
-		<activity android:name="org.joinmastodon.android.novel.app.NovelAppActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+		<activity android:name="org.joinmastodon.android.novel.app.NovelAppActivity" android:exported="false" android:enableOnBackInvokedCallback="true" android:windowSoftInputMode="adjustResize" />
 		<activity android:name="org.joinmastodon.android.novel.app.NovelAccountActionActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
 		<activity android:name="org.joinmastodon.android.novel.app.editor.NovelCreationActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
 		<activity android:name="org.joinmastodon.android.novel.app.editor.NovelReaderActivity" android:exported="false" />
@@ -136,7 +138,7 @@
 		<activity android:name=".novel.author.NovelChapterEditorActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
 		<activity android:name=".novel.author.NovelWorkStructureActivity" android:exported="false" />
 
-		<activity android:name=".MainActivity" android:exported="false" android:configChanges="orientation|screenSize" android:windowSoftInputMode="adjustResize" android:launchMode="singleTask" android:theme="@style/Theme.Mastodon.SplashScreen">
+		<activity android:name=".MainActivity" android:exported="false" android:configChanges="orientation|screenSize" android:windowSoftInputMode="adjustResize" android:launchMode="singleTask" android:enableOnBackInvokedCallback="true" android:theme="@style/Theme.Mastodon.SplashScreen">
 			<intent-filter android:autoVerify="true">
 				<action android:name="android.intent.action.VIEW"/>
 				<category android:name="android.intent.category.BROWSABLE"/>
@@ -181,7 +183,7 @@
 			</intent-filter>
 		</activity>
 		<activity android:name=".ui.CrisisHelpActivity" android:exported="false" android:configChanges="orientation|screenSize" android:theme="@style/Theme.Mastodon.AutoLightDark"/>
-		<activity android:name=".ui.MediaCameraActivity" android:exported="false" android:screenOrientation="portrait" android:theme="@style/Theme.Mastodon.AutoLightDark"/>
+		<activity android:name=".ui.MediaCameraActivity" android:exported="false" android:enableOnBackInvokedCallback="true" android:screenOrientation="portrait" android:theme="@style/Theme.Mastodon.AutoLightDark"/>
 		<activity android:name=".ui.NotificationGuideActivity" android:exported="false" android:theme="@style/Theme.Mastodon.AutoLightDark"/>
 		<!-- Keep the installed launcher component name; enter Main directly without a second window. -->
 		<activity-alias android:name=".ui.SplashActivity" android:targetActivity=".MainActivity" android:exported="true">
@@ -201,7 +203,7 @@
 		<activity android:name=".fragments.settings.NBWBindGuideActivity" android:configChanges="orientation|screenSize" android:theme="@style/Theme.Mastodon.AutoLightDark"/>
 		<activity android:name=".fragments.settings.NBWBindResultActivity" android:configChanges="orientation|screenSize" android:theme="@style/Theme.Mastodon.AutoLightDark"/>
 		<activity android:name=".fragments.settings.NBWNotBoundActivity" android:configChanges="orientation|screenSize" android:theme="@style/Theme.Mastodon.AutoLightDark"/>
-		<activity android:name=".fragments.settings.NBWPostRegisterActivity" android:configChanges="orientation|screenSize" android:theme="@style/Theme.Mastodon.AutoLightDark"/>
+		<activity android:name=".fragments.settings.NBWPostRegisterActivity" android:configChanges="orientation|screenSize" android:enableOnBackInvokedCallback="true" android:theme="@style/Theme.Mastodon.AutoLightDark"/>
 		<activity android:name=".fragments.settings.NBWOneClickRegisterActivity" android:configChanges="orientation|screenSize" android:theme="@style/Theme.Mastodon.AutoLightDark"/>
 		<activity android:name=".ExternalShareActivity" android:exported="true" android:configChanges="orientation|screenSize" android:windowSoftInputMode="adjustResize">
 			<intent-filter>

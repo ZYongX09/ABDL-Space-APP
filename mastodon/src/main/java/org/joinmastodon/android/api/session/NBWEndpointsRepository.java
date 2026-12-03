@@ -24,10 +24,13 @@ public final class NBWEndpointsRepository{
 	public static final class Snapshot{
 		public final NBWEndpoints endpoints;
 		public final long generation;
-		public final boolean loading, fresh;
-		Snapshot(NBWEndpoints endpoints,long generation,boolean loading,boolean fresh){ this.endpoints=endpoints; this.generation=generation; this.loading=loading; this.fresh=fresh; }
+		public final boolean loading, fresh, refreshFailed;
+		Snapshot(NBWEndpoints endpoints,long generation,boolean loading,boolean fresh,boolean refreshFailed){
+			this.endpoints=endpoints; this.generation=generation; this.loading=loading; this.fresh=fresh; this.refreshFailed=refreshFailed;
+		}
 		public boolean canRead(){ return fresh && endpoints!=null && endpoints.canRead(); }
 		public boolean canWrite(){ return fresh && endpoints!=null && endpoints.canWrite(); }
+		public boolean explicitlyDisabled(){ return endpoints!=null && "local_only".equals(endpoints.remoteMode); }
 	}
 	private static NBWEndpointsRepository instance;
 	public static synchronized NBWEndpointsRepository getInstance(){
@@ -68,7 +71,7 @@ public final class NBWEndpointsRepository{
 	}
 
 	public NBWEndpointsRepository(Transport transport,LongSupplier clock,Consumer<Runnable> dispatch){ this.transport=transport; this.clock=clock; this.dispatch=dispatch; }
-	public synchronized Snapshot getSnapshot(){ return new Snapshot(endpoints,generation,loading,endpoints!=null && clock.getAsLong()<expiresAt); }
+	public synchronized Snapshot getSnapshot(){ return new Snapshot(endpoints,generation,loading,endpoints!=null && clock.getAsLong()<expiresAt,retryAfter!=0); }
 	public NBWForumOptionsRepository.Cancelable observe(Consumer<Snapshot> observer){
 		Snapshot snapshot;
 		synchronized(this){ observers.add(observer); snapshot=getSnapshot(); scheduleLocked(); }
@@ -91,7 +94,10 @@ public final class NBWEndpointsRepository{
 		if(added) refreshNow();
 	}
 	public synchronized void leaveForeground(Object owner){ foregroundOwners.remove(owner); if(foregroundOwners.isEmpty()){ handler.removeCallbacks(expiry); handler.removeCallbacks(deadline); } }
-	public void refreshIfExpired(){ if(!getSnapshot().fresh) refreshNow(); }
+	public void refreshIfExpired(){
+		synchronized(this){ if(getSnapshot().fresh || clock.getAsLong()<retryAfter) return; }
+		refreshNow();
+	}
 	public void refreshNow(){ refreshNow(null); }
 	/** Forced authorization preflight; never replays an OAuth POST. Concurrent callers share this GET only. */
 	public void refreshNow(Consumer<Snapshot> done){
@@ -103,24 +109,26 @@ public final class NBWEndpointsRepository{
 		emit();
 		transport.load(new NBWForumOptionsRepository.Result<>(){
 			@Override public void success(NBWEndpoints value){
-				try{ value.postprocess(); complete(value); }catch(Exception invalid){ complete(null); }
+				try{ value.postprocess(); }catch(Exception invalid){ complete(null); return; }
+				complete(value);
 			}
-			@Override public void failure(){ complete(null); }
+			@Override public void failure(ErrorResponse error){ complete(null); }
 		});
 	}
 	private void complete(NBWEndpoints value){
 		ArrayList<Consumer<Snapshot>> callbacks; Snapshot snapshot;
 		synchronized(this){
 			if(!loading) return;
-			// A failed early renewal may use only the original, still-live lease. Never invent primary or extend it.
-			if(value!=null || endpoints==null || clock.getAsLong()>=expiresAt){
+			// Failed discovery keeps the last route as metadata only. It neither extends the
+			// strict request lease nor manufactures a route-generation change.
+			if(value!=null){
 				if(!java.util.Objects.equals(endpoints,value)) generation++;
 				endpoints=value;
-				if(value!=null) expiresAt=clock.getAsLong()+value.ttlSeconds*1000L;
+				expiresAt=clock.getAsLong()+value.ttlSeconds*1000L;
 			}
 			loading=false; retryAfter=value==null ? clock.getAsLong()+30000 : 0;
 			callbacks=new ArrayList<>(waiters); waiters.clear(); snapshot=getSnapshot(); scheduleLocked();
-			if(value==null) snapshot=new Snapshot(endpoints,generation,false,false); // Authorization preflight failure is not permission to POST.
+			if(value==null) snapshot=new Snapshot(endpoints,generation,false,false,true); // Authorization preflight failure is not permission to POST.
 		}
 		emit();
 		Snapshot completed=snapshot;

@@ -168,6 +168,19 @@ class NovelCreatorEntryTest {
         assertEquals(listOf(NovelPage.Shelf), vm.state.value.pages)
     }
 
+    @Test @Config(sdk = [35]) fun onlyOrdinaryStoreRootReleasesSystemBackOnModernAndroid() {
+        val store = listOf(NovelPage.Store)
+        assertTrue(shouldHandleNovelAppBack(32, store, externalDetailRoot = false))
+        for (sdk in listOf(33, 35)) {
+            assertFalse(shouldHandleNovelAppBack(sdk, store, externalDetailRoot = false))
+            assertTrue(shouldHandleNovelAppBack(sdk, listOf(NovelPage.Shelf), externalDetailRoot = false))
+            assertTrue(shouldHandleNovelAppBack(sdk, listOf(NovelPage.Creator), externalDetailRoot = false))
+            assertTrue(shouldHandleNovelAppBack(sdk, store + NovelPage.Search, externalDetailRoot = false))
+            assertTrue(shouldHandleNovelAppBack(sdk, store + NovelPage.Detail("work"), externalDetailRoot = true))
+            assertTrue(shouldHandleNovelAppBack(sdk, store, externalDetailRoot = true))
+        }
+    }
+
     @Test fun blankAccountStillFailsTheOriginalIntentContract() {
         assertThrows(IllegalArgumentException::class.java) { NovelAppActivity.creatorIntent(context, " ") }
     }

@@ -670,6 +670,7 @@
 	<string name="nbw_v2_connection_title">宝宝新天地连接</string>
 	<string name="nbw_v2_connect">连接 / 重新授权</string>
 	<string name="nbw_v2_connection_unavailable">连接暂不可用，本站账号、草稿和发帖不受影响。</string>
+	<string name="nbw_timeline_temporarily_unavailable">宝宝新天地暂不可用，下拉可重试。</string>
 	<string name="nbw_v2_connection_ready">已连接，授权长期有效，可由账号方撤销。</string>
 	<string name="nbw_v2_connection_missing">尚未连接或授权不可用。连接不是本站发帖的前提。</string>
 	<string name="nbw_v2_read_only">当前仅可浏览外站内容，不可连接或执行外站写操作。</string>

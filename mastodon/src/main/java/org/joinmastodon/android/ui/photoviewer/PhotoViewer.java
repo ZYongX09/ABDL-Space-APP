@@ -169,7 +169,7 @@ public class PhotoViewer implements ZoomPanView.Listener{
 	private final Map<PhotoViewHolder, Call> albumPreviewCalls=new HashMap<>();
 	private final Set<PhotoViewHolder> albumPhotoHolders=new HashSet<>();
 	private final OkHttpClient albumHttpClient;
-	private android.window.OnBackInvokedCallback albumBackCallback;
+	private Runnable unregisterWindowBack;
 	private boolean albumSecureFlagAdded;
 
 	private WindowRootFrameLayout windowView;
@@ -317,10 +317,7 @@ public class PhotoViewer implements ZoomPanView.Listener{
 		windowView=new WindowRootFrameLayout(activity);
 		windowView.setDispatchKeyEventListener((v, keyCode, event)->{
 			if(event.getKeyCode()==KeyEvent.KEYCODE_BACK){
-				if(event.getAction()==KeyEvent.ACTION_DOWN){
-					if(albumDelegate!=null) onAlbumBack();
-					else onStartSwipeToDismissTransition(0f);
-				}
+				if(event.getAction()==KeyEvent.ACTION_UP && !event.isCanceled()) onWindowBack();
 				return true;
 			}
 			return false;
@@ -436,14 +433,8 @@ public class PhotoViewer implements ZoomPanView.Listener{
 			wlp.layoutInDisplayCutoutMode=Build.VERSION.SDK_INT>=30 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
 		windowView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
 		wm.addView(windowView, wlp);
-		if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.TIRAMISU){
-			if(albumDelegate!=null){
-				albumBackCallback=this::onAlbumBack;
-				activity.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, albumBackCallback);
-			}else{
-				activity.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, ()->onStartSwipeToDismissTransition(0));
-			}
-		}
+		if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.TIRAMISU)
+			unregisterWindowBack=Api33Back.register(windowView,this::onWindowBack);
 
 		windowView.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
 			@Override
@@ -1210,6 +1201,7 @@ public class PhotoViewer implements ZoomPanView.Listener{
 			activity.getSystemService(AudioManager.class).abandonAudioFocus(audioFocusListener);
 		}
 		listener.setPhotoViewVisibility(pager.getCurrentItem(), true);
+		if(unregisterWindowBack!=null){ unregisterWindowBack.run(); unregisterWindowBack=null; }
 		wm.removeView(windowView);
 		listener.photoViewerDismissed();
 		if(receiverRegistered){
@@ -1225,10 +1217,26 @@ public class PhotoViewer implements ZoomPanView.Listener{
 			windowView.removeCallbacks(uiAutoHider);
 			if(currentUiVisibilityAnimation!=null){ currentUiVisibilityAnimation.cancel(); currentUiVisibilityAnimation=null; }
 			activity.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(windowView.getWindowToken(), 0);
-			if(Build.VERSION.SDK_INT>=33 && albumBackCallback!=null) activity.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(albumBackCallback);
 			albumDelegate.onDismissed();
 		}
 		E.unregister(this);
+	}
+
+	private void onWindowBack(){
+		if(dismissed || closing || !windowView.isAttachedToWindow()) return;
+		if(albumDelegate!=null) onAlbumBack();
+		else onStartSwipeToDismissTransition(0f);
+	}
+
+	@androidx.annotation.RequiresApi(33)
+	private static final class Api33Back{
+		static Runnable register(View view,Runnable action){
+			var dispatcher=view.findOnBackInvokedDispatcher();
+			if(dispatcher==null) return null;
+			android.window.OnBackInvokedCallback callback=action::run;
+			dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT,callback);
+			return ()->dispatcher.unregisterOnBackInvokedCallback(callback);
+		}
 	}
 
 	@Override

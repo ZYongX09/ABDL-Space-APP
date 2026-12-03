@@ -59,6 +59,19 @@ public class NBWEndpointsRepositoryTest{
 		boolean[] allowed={true}; repository.refreshNow(value->allowed[0]=value.canWrite()); calls.get(1).failure();
 		assertFalse(allowed[0]); assertTrue(repository.getSnapshot().canRead());
 	}
+	@Test public void failedRenewalDoesNotChangeGenerationAndExpiredRefreshRespectsBackoff(){
+		repository.refreshIfExpired(); calls.get(0).success(NBWEndpointFixtures.primary());
+		long generation=repository.getSnapshot().generation;
+		now=30000; repository.refreshIfExpired(); calls.get(1).failure();
+		var stale=repository.getSnapshot();
+		assertEquals(generation,stale.generation); assertNotNull(stale.endpoints);
+		assertTrue(stale.refreshFailed); assertFalse(stale.canRead());
+		now=59999; repository.refreshIfExpired(); assertEquals(2,calls.size());
+		now=60000; repository.refreshIfExpired(); assertEquals(3,calls.size());
+		calls.get(2).success(NBWEndpointFixtures.primary());
+		assertEquals(generation,repository.getSnapshot().generation);
+		assertTrue(repository.getSnapshot().canRead()); assertFalse(repository.getSnapshot().refreshFailed);
+	}
 	@Test public void removingLastObserverAndPausingStopBackgroundPolling(){
 		Object owner=new Object(); var observer=repository.observe(s->{}); repository.enterForeground(owner);
 		calls.get(0).success(NBWEndpointFixtures.primary()); observer.cancel(); now=60000;

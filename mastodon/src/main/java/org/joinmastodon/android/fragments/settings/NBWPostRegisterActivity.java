@@ -25,6 +25,7 @@ import org.joinmastodon.android.api.session.AccountSessionManager;
 import org.joinmastodon.android.api.session.NBWForumOptionsRepository;
 import org.joinmastodon.android.auth.NBWCallbackTaskRouter;
 import org.joinmastodon.android.ui.compose.NBWClassificationController;
+import org.joinmastodon.android.ui.navigation.ActivityBackAction;
 import org.joinmastodon.android.ui.utils.UiUtils;
 import org.joinmastodon.android.ui.views.SpaceBackgroundView;
 
@@ -46,6 +47,7 @@ public class NBWPostRegisterActivity extends Activity{
 	private static AuthorizationTicket authorizationTicket;
 	private static long nextAuthorization;
 	private long authorizationGeneration;
+	private Runnable unregisterBack;
 	private static final class AuthorizationTicket{
 		final AccountSession session;
 		final org.joinmastodon.android.model.Token token;
@@ -102,6 +104,7 @@ public class NBWPostRegisterActivity extends Activity{
 		connect.setOnClickListener(v->startAuthorization());
 		settings.setOnClickListener(v->classification.showFallbackSettings());
 		findViewById(R.id.btn_skip).setOnClickListener(v->completeConnectionPage());
+		unregisterBack=ActivityBackAction.register(this, this::completeConnectionPage);
 		subscription=repository.observe(snapshot->runOnUiThread(()->render(snapshot)));
 		if(session.getID().equals(AccountSessionManager.getInstance().getLastActiveAccountID())) repository.activate();
 	}
@@ -180,6 +183,7 @@ public class NBWPostRegisterActivity extends Activity{
 		super.onSaveInstanceState(state);
 	}
 	@Override protected void onDestroy(){
+		if(unregisterBack!=null) unregisterBack.run();
 		if(isFinishing()) cancelAuthorizationLaunch();
 		preflight++;
 		org.joinmastodon.android.api.session.NBWEndpointsRepository.getInstance().leaveForeground(this);

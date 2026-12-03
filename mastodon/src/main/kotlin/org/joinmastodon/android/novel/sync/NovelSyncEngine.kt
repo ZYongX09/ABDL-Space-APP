@@ -128,6 +128,7 @@ class NovelSyncEngine(
 		} while (cursor != null)
 
 		var retryNeeded = false
+		guard()
 		store.pendingChanges().forEach { change ->
 			if (closed) return SyncResult(retryNeeded)
 			try {
@@ -136,8 +137,10 @@ class NovelSyncEngine(
 				guard()
 				store.markPushed(change, pushed)
 			} catch (error: RemoteBookDeletedException) {
+				guard()
 				store.markPushed(change, RemoteSyncItem(0, change.remoteBookId, change.itemType, change.itemId, change.payload, change.clientUpdatedAt, now(), change.deletedAt))
 			} catch (error: IOException) {
+				guard()
 				store.markFailed(change)
 				retryNeeded = true
 			}

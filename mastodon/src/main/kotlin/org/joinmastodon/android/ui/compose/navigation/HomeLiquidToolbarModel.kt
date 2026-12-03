@@ -128,8 +128,23 @@ internal fun homeLiquidToolbarContainerMorphSpec(): HomeLiquidToolbarContainerMo
 
 internal fun homeToolbarCaptureHeightDp(menuOpen: Boolean): Int = if(menuOpen) 520 else 72
 
-internal fun homeToolbarCollapsedWidthDp(titleWidthDp: Float): Float =
-	(titleWidthDp + 72f).coerceIn(96f, 260f)
+internal const val TOOLBAR_EDGE_DP = 12
+internal const val TOOLBAR_ACTION_SIZE_DP = 48
+internal const val TOOLBAR_ACTION_GAP_DP = 8
+internal const val TOOLBAR_LEADING_ICON_DP = 24
+internal const val TOOLBAR_TITLE_GAP_DP = 8
+internal const val TOOLBAR_CHEVRON_GAP_DP = 6
+internal const val TOOLBAR_CHEVRON_DP = 18
+private const val TOOLBAR_LEADING_MIN_DP = 96
+
+internal fun homeToolbarLeadingMaxWidthPx(hostWidthPx: Int, px: (Int) -> Int): Int =
+	(hostWidthPx - 2 * (px(TOOLBAR_EDGE_DP) + px(TOOLBAR_ACTION_SIZE_DP) + px(TOOLBAR_ACTION_GAP_DP))).coerceAtLeast(0)
+
+internal fun homeToolbarCollapsedWidthPx(titleWidthPx: Int, showChevron: Boolean, maxWidthPx: Int, px: (Int) -> Int): Int {
+	val fixed = 2 * px(TOOLBAR_EDGE_DP) + px(TOOLBAR_LEADING_ICON_DP) + px(TOOLBAR_TITLE_GAP_DP)
+	val chevron = if(showChevron) px(TOOLBAR_CHEVRON_GAP_DP) + px(TOOLBAR_CHEVRON_DP) else 0
+	return (titleWidthPx + fixed + chevron).coerceAtLeast(px(TOOLBAR_LEADING_MIN_DP)).coerceAtMost(maxWidthPx)
+}
 
 internal fun shouldConsumeToolbarBack(menuVisible: Boolean, menuPending: Boolean): Boolean = menuVisible || menuPending
 

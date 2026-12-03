@@ -17,7 +17,6 @@ import org.joinmastodon.android.R;
 
 /** Fallback for devices/entries with no transferable platform splash surface. */
 public final class StartupLogoView extends FrameLayout{
-	public static final long MIN_DURATION_MS=3000;
 	static final long PULSE_LEG_MS=1200;
 	private static final long COLD_ENTRY_WINDOW_MS=10_000;
 	private static boolean launcherSeen;
@@ -46,7 +45,7 @@ public final class StartupLogoView extends FrameLayout{
 			applyScale(scaleAt(SystemClock.uptimeMillis()-epoch, easing()));
 	}
 
-	/** A warm tap or restored back stack never restarts the three-second cold entrance. */
+	/** A warm tap or restored back stack never starts another cold handoff. */
 	public static long coldEpoch(){
 		if(launcherSeen) return 0;
 		launcherSeen=true;
@@ -66,10 +65,6 @@ public final class StartupLogoView extends FrameLayout{
 		long cycle=Math.max(0, elapsedMs)%(PULSE_LEG_MS*2);
 		float progress=(cycle<=PULSE_LEG_MS ? cycle : PULSE_LEG_MS*2-cycle)/(float)PULSE_LEG_MS;
 		return 1f-.12f*easing.getInterpolation(progress);
-	}
-
-	public static boolean mayReveal(long now, long epoch, boolean destinationDrawReady, boolean ordinaryHome){
-		return destinationDrawReady && (!ordinaryHome || epoch==0 || now-epoch>=MIN_DURATION_MS);
 	}
 
 	@Override protected void onAttachedToWindow(){

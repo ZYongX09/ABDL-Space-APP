@@ -106,12 +106,11 @@ public class CacheController{
 	private static final class HomeSnapshotRead{
 		final HomeTimelineLease origin;
 		final long version;
-		final boolean canReadNBW;
 		final List<Consumer<HomeTimelineSnapshot>> waiters=new ArrayList<>();
 		boolean complete;
 		HomeTimelineSnapshot result;
-		HomeSnapshotRead(HomeTimelineLease origin, long version, boolean canReadNBW){
-			this.origin=origin; this.version=version; this.canReadNBW=canReadNBW;
+		HomeSnapshotRead(HomeTimelineLease origin, long version){
+			this.origin=origin; this.version=version;
 		}
 	}
 
@@ -157,8 +156,7 @@ public class CacheController{
 	}
 
 	private boolean homeReadCurrentLocked(HomeSnapshotRead read, NBWForumOptionsRepository.Snapshot nbw){
-		return read!=null && read.version==homeReadVersion && homeReadOwnerCurrentLocked(read.origin, nbw)
-				&& read.canReadNBW==nbw.canRead();
+		return read!=null && read.version==homeReadVersion && homeReadOwnerCurrentLocked(read.origin, nbw);
 	}
 
 	/** Prime only the optional home projection; do not allocate a write epoch. */
@@ -175,7 +173,7 @@ public class CacheController{
 				if(homeReadOwnerCurrentLocked(owner, nbw) && (callback==null || homeLeaseCurrentLocked(owner))){
 					HomeSnapshotRead read=homeSnapshotRead;
 					if(!homeReadCurrentLocked(read, nbw)){
-						read=new HomeSnapshotRead(owner, homeReadVersion, nbw.canRead());
+						read=new HomeSnapshotRead(owner, homeReadVersion);
 						homeSnapshotRead=read;
 						HomeSnapshotRead pending=read;
 						cancelDelayedClose();
@@ -219,7 +217,7 @@ public class CacheController{
 			}
 		}
 		// Decoding is worker-only; don't make the receiver wait on this lock to join it.
-		HomeTimelineSnapshot result=json==null ? null : HomeTimelineSnapshot.decode(json, read.origin.identity(), System.currentTimeMillis(), read.canReadNBW);
+		HomeTimelineSnapshot result=json==null ? null : HomeTimelineSnapshot.decode(json, read.origin.identity(), System.currentTimeMillis());
 		if(result==null){
 			nbw=repository.getSnapshot();
 			synchronized(homeSnapshotLock){
@@ -264,7 +262,7 @@ public class CacheController{
 
 	public void putHomeTimelineSnapshot(HomeTimelineLease lease, List<Status> posts, String nextMaxID){
 		if(!isHomeTimelineLeaseCurrent(lease)) return;
-		String json=HomeTimelineSnapshot.encode(posts, nextMaxID, lease.identity(), System.currentTimeMillis(), lease.session.getNBWForumOptionsRepository().getSnapshot().canRead());
+		String json=HomeTimelineSnapshot.encode(posts, nextMaxID, lease.identity(), System.currentTimeMillis());
 		cancelDelayedClose();
 		databaseThread.postRunnable(()->{
 			try{

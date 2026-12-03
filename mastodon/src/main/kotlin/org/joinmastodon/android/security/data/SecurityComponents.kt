@@ -4,11 +4,8 @@
  */
 package org.joinmastodon.android.security.data
 
-import android.app.ActivityManager
-import android.app.Application
 import android.content.Context
-import android.os.Build
-import android.os.Process
+import org.joinmastodon.android.MastodonApp
 import org.joinmastodon.android.security.domain.AndroidElapsedRealtimeProvider
 
 object SecurityComponents {
@@ -34,7 +31,7 @@ object SecurityComponents {
 	}
 
 	private fun requireMainProcess(context: Context) {
-		val processName = currentProcessName(context)
+		val processName = MastodonApp.getCurrentProcessName(context)
 		check(isMainProcess(context.packageName, processName)) {
 			"Security repository is available only in the main process"
 		}
@@ -42,14 +39,4 @@ object SecurityComponents {
 
 	internal fun isMainProcess(packageName: String, processName: String?): Boolean =
 		packageName == processName
-
-	private fun currentProcessName(context: Context): String? {
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-			Application.getProcessName()?.let { return it }
-		}
-		val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-		return activityManager?.runningAppProcesses
-			?.firstOrNull { it.pid == Process.myPid() }
-			?.processName
-	}
 }

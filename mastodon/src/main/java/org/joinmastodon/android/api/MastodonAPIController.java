@@ -211,6 +211,7 @@ public class MastodonAPIController{
 							return;
 						}
 						req.captureContentAccessHeader(response);
+						req.captureResponseHeaders(response);
 						if(BuildConfig.DEBUG && !req.isSensitiveRequest())
 							Log.d(TAG, logTag(session)+hreq+" received response: "+response);
 						// Keep the call cancellable until its (bounded) body has finished reading.

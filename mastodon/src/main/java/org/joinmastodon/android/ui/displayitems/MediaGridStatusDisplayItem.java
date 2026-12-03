@@ -20,6 +20,7 @@ import org.joinmastodon.android.ui.PhotoLayoutHelper;
 import org.joinmastodon.android.ui.drawables.SpoilerStripesDrawable;
 import org.joinmastodon.android.ui.photoviewer.AltTextSheet;
 import org.joinmastodon.android.ui.utils.MediaAttachmentViewController;
+import org.joinmastodon.android.ui.utils.NBWImageRequests;
 import org.joinmastodon.android.ui.views.FrameLayoutThatOnlyMeasuresFirstChild;
 import org.joinmastodon.android.ui.views.MaxWidthFrameLayout;
 import org.joinmastodon.android.ui.views.MediaGridLayout;
@@ -39,7 +40,12 @@ public class MediaGridStatusDisplayItem extends StatusDisplayItem{
 	private final PhotoLayoutHelper.TiledLayoutResult tiledLayout;
 	private final TypedObjectPool<GridItemType, MediaAttachmentViewController> viewPool;
 	private final List<Attachment> attachments;
-	private final ArrayList<ImageLoaderRequest> requests=new ArrayList<>();
+	private static final int ROW_SIDE_PADDING=16; // dp
+	private static final int[] IMAGE_SIZE_BUCKETS={64, 96, 128, 160, 192, 256, 320, 400, 512, 640, 768}; // dp
+	private final String[] imageUrls;
+	private UrlImageLoaderRequest[] sizedRequests, standaloneRequests;
+	private int requestGridWidth;
+	private int requestDensity;
 	public final Status status;
 	public boolean sensitiveRevealed;
 	public String sensitiveTitle;
@@ -51,8 +57,10 @@ public class MediaGridStatusDisplayItem extends StatusDisplayItem{
 		this.attachments=attachments;
 		this.status=status;
 		sensitiveRevealed=!status.sensitive;
-		for(Attachment att:attachments){
-			requests.add(new UrlImageLoaderRequest(MediaGridImageUrl.select(att.type, att.url, att.previewUrl), V.dp(500), V.dp(500)));
+		imageUrls=new String[attachments.size()];
+		for(int i=0;i<imageUrls.length;i++){
+			Attachment att=attachments.get(i);
+			imageUrls[i]=MediaGridImageUrl.select(att.type, att.url, att.previewUrl);
 		}
 	}
 
@@ -63,12 +71,57 @@ public class MediaGridStatusDisplayItem extends StatusDisplayItem{
 
 	@Override
 	public int getImageCount(){
-		return requests.size();
+		return imageUrls.length;
 	}
 
 	@Override
 	public ImageLoaderRequest getImageRequest(int index){
-		return org.joinmastodon.android.ui.utils.NBWImageRequests.current(requests.get(index));
+		// Standalone StatusView has no list geometry when it binds its children.
+		if(standaloneRequests==null){
+			standaloneRequests=new UrlImageLoaderRequest[imageUrls.length];
+			for(int i=0;i<standaloneRequests.length;i++) standaloneRequests[i]=createRequest(i,V.dp(500),V.dp(500));
+		}
+		return NBWImageRequests.current(standaloneRequests[index]);
+	}
+
+	/** Row width is in pixels, after RecyclerView padding and item decoration. */
+	public ImageLoaderRequest getImageRequest(int index, int rowWidth){
+		int gridWidth=rowWidth-rowStartPadding(fullWidth)-V.dp(ROW_SIDE_PADDING);
+		if(gridWidth<=0)
+			return null;
+		int density=context.getResources().getDisplayMetrics().densityDpi;
+		if(sizedRequests==null || gridWidth!=requestGridWidth || density!=requestDensity){
+			var measurement=new MediaGridLayout.Measurement();
+			measurement.update(tiledLayout, gridWidth);
+			sizedRequests=new UrlImageLoaderRequest[imageUrls.length];
+			for(int i=0;i<imageUrls.length;i++){
+				var tile=tiledLayout.tiles[i];
+				int width=measurement.tileWidth(tile), height=measurement.tileHeight(tile);
+				if(width>0 && height>0)
+					sizedRequests[i]=createRequest(i, sizeBucket(width), sizeBucket(height));
+			}
+			requestGridWidth=gridWidth;
+			requestDensity=density;
+		}
+		return NBWImageRequests.current(sizedRequests[index]);
+	}
+
+	private UrlImageLoaderRequest createRequest(int index, int width, int height){
+		String url=imageUrls[index];
+		return TextUtils.isEmpty(url) ? null : new UrlImageLoaderRequest(url, width, height);
+	}
+
+	private static int rowStartPadding(boolean fullWidth){
+		return V.dp(fullWidth ? ROW_SIDE_PADDING : 64);
+	}
+
+	private static int sizeBucket(int size){
+		for(int bucket:IMAGE_SIZE_BUCKETS){
+			int pixels=V.dp(bucket);
+			if(size<=pixels)
+				return pixels;
+		}
+		return V.dp(IMAGE_SIZE_BUCKETS[IMAGE_SIZE_BUCKETS.length-1]);
 	}
 
 	public enum GridItemType{
@@ -129,7 +182,7 @@ public class MediaGridStatusDisplayItem extends StatusDisplayItem{
 		public void onBind(MediaGridStatusDisplayItem item){
 			thereAreFailedImages=false;
 			automaticRetryRequested=false;
-			wrapper.setPaddingRelative(V.dp(item.fullWidth ? 16 : 64), 0, V.dp(16), V.dp(8));
+			wrapper.setPaddingRelative(rowStartPadding(item.fullWidth), 0, V.dp(ROW_SIDE_PADDING), V.dp(8));
 
 			layout.setTiledLayout(item.tiledLayout);
 			for(MediaAttachmentViewController c:controllers){

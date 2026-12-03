@@ -3,7 +3,6 @@ package org.joinmastodon.android
 import java.io.File
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.joinmastodon.android.startup.StartupLogoView
 import org.junit.Test
 
 class SplashPreviewContractTest {
@@ -35,12 +34,14 @@ class SplashPreviewContractTest {
 	}
 
 	@Test
-	fun visibleDestinationAndColdDurationAreIndependentGates() {
-		assertFalse(StartupLogoView.mayReveal(9000, 1000, false, true))
-		assertFalse(StartupLogoView.mayReveal(3999, 1000, true, true))
-		assertTrue(StartupLogoView.mayReveal(4000, 1000, true, true))
-		assertTrue(StartupLogoView.mayReveal(1300, 1000, true, false)) // Login, activation and verification are not delayed.
-		assertTrue(StartupLogoView.mayReveal(1300, 0, true, true))
+	fun firstSafeDestinationReleasesBrandingWithoutATimerOrNetworkGate() {
+		val activity = source("src/main/java/org/joinmastodon/android/MainActivity.java")
+		val handoff = activity.substringAfter("private boolean checkStartupDestination(){").substringBefore("@androidx.annotation.RequiresApi")
+		assertTrue(handoff.contains("!AppSecurity.isLocked()"))
+		assertTrue(handoff.contains("hasStartupContentFrame()"))
+		assertTrue(handoff.contains("if(ready){\n\t\t\tremoveStartupLogo();"))
+		assertFalse(activity.contains("postDelayed(startupLogoWakeup"))
+		assertFalse(source("src/main/java/org/joinmastodon/android/startup/StartupLogoView.java").contains("MIN_DURATION_MS"))
 	}
 
 	@Test

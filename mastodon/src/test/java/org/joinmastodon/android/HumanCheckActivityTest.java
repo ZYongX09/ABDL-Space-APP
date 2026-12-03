@@ -142,6 +142,18 @@ public class HumanCheckActivityTest{
 		cancelled(last()); assertTrue(page.findViewById(R.id.human_check_start).isEnabled()); load(page); page.onBackPressed();
 		assertEquals(HumanCheckRequest.Endpoint.CHALLENGE_CANCEL,last().endpoint); assertFalse(page.isFinishing());
 	}
+	@Test @Config(sdk=35) public void platformBackCancelsTheModalAttemptBeforeThePrompt() throws Exception{
+		ActivityBackTestSupport.enablePlatformBack(HumanCheckActivity.class);
+		var page=prompt().get(); load(page); Dialog dialog=ShadowDialog.getLatestDialog();
+		ActivityBackTestSupport.commit(dialog);
+		ShadowLooper.idleMainLooper();
+		assertFalse(dialog.isShowing()); assertFalse(page.isFinishing());
+		assertEquals(HumanCheckRequest.Endpoint.CHALLENGE_CANCEL,last().endpoint);
+		cancelled(last());
+		ActivityBackTestSupport.commit(page);
+		assertTrue(page.isFinishing()); assertEquals(Activity.RESULT_CANCELED,shadow(page).getResultCode());
+		assertNull(shadow(page).getResultIntent()); assertEquals(HumanCheckRequest.Endpoint.CANCEL,last().endpoint);
+	}
 	@Test public void forgedWebMessagesAreRejectedByRealOriginFrameAndStrictPayloadGuards() throws Exception{
 		var page=prompt().get(); load(page); var listener=bridge; WebView web=bridgedView;
 		for(String origin:new String[]{"https://api.abdl-space.top.evil","http://api.abdl-space.top","https://challenges.cloudflare.com"})

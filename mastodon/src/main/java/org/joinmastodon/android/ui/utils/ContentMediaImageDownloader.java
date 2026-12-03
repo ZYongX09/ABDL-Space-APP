@@ -277,9 +277,9 @@ public final class ContentMediaImageDownloader extends ImageDownloader{
 		ScopedRequest(ImageLoaderRequest original,Uri uri,AccountSession session,ContentAccessCoordinator.Owner owner){
 			super(original.desiredConfig,original.desiredMaxWidth,original.desiredMaxHeight,original.processingSteps,uri);
 			this.session=session; this.owner=owner; token=session.token; tokenValue=token.accessToken;
-			// Stable disk bytes, but a separate in-process epoch prevents reusing retired callbacks or drawables.
+			// Raw bytes are independent of decode size, unlike memory entries and AppKit's dispatch key.
 			scope=owner.mediaMemoryScope();
-			diskKey=okio.ByteString.encodeUtf8(super.getMemoryCacheKey()+"/content-"+owner.mediaDiskScope()).sha256().hex();
+			diskKey=okio.ByteString.encodeUtf8("raw-v1/"+owner.mediaDiskScope()+"/"+uri).sha256().hex();
 			dispatchKey=okio.ByteString.encodeUtf8(getMemoryCacheKey()).sha256().hex();
 		}
 		boolean current(){ return owner.canFetchMedia() && session.token==token && Objects.equals(tokenValue,token.accessToken); }

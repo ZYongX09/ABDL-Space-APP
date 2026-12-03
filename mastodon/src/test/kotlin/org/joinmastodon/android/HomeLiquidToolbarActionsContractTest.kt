@@ -10,7 +10,7 @@ class HomeLiquidToolbarActionsContractTest {
 	private val projectDir = File(requireNotNull(System.getProperty("user.dir")))
 
 	@Test
-	fun toolbarCentersSmallerLogoAndOmitsSearchWithoutMovingCompose() {
+	fun liquidToolbarOmitsLogoAndSearchWhileClassicKeepsItsBrand() {
 		val view = source("src/main/kotlin/org/joinmastodon/android/ui/compose/navigation/HomeLiquidToolbarView.kt")
 		val geometry = source("src/main/kotlin/org/joinmastodon/android/ui/compose/navigation/MorphingGlassGeometry.kt")
 
@@ -20,10 +20,8 @@ class HomeLiquidToolbarActionsContractTest {
 		assertTrue(view.contains("HomeToolbarMenuPage.COMPOSE"))
 		assertFalse(source("src/main/res/menu/home_overflow.xml").contains("search_action"))
 		assertFalse(source("src/main/res/menu/home_custom.xml").contains("search_action"))
-		assertTrue(view.contains("painterResource(R.drawable.abdl_icon)"))
-		assertTrue(view.contains("Modifier.align(Alignment.TopCenter)"))
-		assertTrue(view.contains("COMPOSE_MENU_WIDTH_DP = 200"))
-		assertTrue(view.contains("COMPOSE_MENU_END_PADDING_DP = 40"))
+		assertFalse(view.contains("R.drawable.abdl_icon"))
+		assertTrue(source("src/main/res/layout/home_toolbar.xml").contains("@drawable/abdl_icon"))
 		assertTrue(view.contains("ResourceIcon(R.drawable.ic_fluent_edit_24_regular, 24, contentColor)"))
 		assertFalse(view.contains("SearchAnchorIcon"))
 		assertFalse(view.contains("id = R.id.home_search_btn"))

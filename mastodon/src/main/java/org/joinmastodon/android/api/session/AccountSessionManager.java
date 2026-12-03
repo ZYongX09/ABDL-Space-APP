@@ -81,6 +81,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.browser.customtabs.CustomTabsIntent;
 import org.joinmastodon.android.novel.NovelAccountDataCleaner;
+import org.joinmastodon.android.novel.sync.NovelSyncWorker;
 import me.grishka.appkit.api.APIRequest;
 import me.grishka.appkit.api.Callback;
 import me.grishka.appkit.api.ErrorResponse;
@@ -141,7 +142,7 @@ public class AccountSessionManager{
 		AccountSession previous=getLastActiveAccount();
 		if(previous!=null){ previous.deactivateNBW(); previous.deactivateContentAccess(); }
 		AccountSession session=new AccountSession(token, self, app, instance.getDomain(), activationInfo==null, activationInfo);
-		sessions.put(session.getID(), session);
+		NovelAccountDataCleaner.publishSession(()->sessions.put(session.getID(), session));
 		lastActiveAccountID=session.getID();
 		prefs.edit().putString("lastActiveAccount", lastActiveAccountID).apply();
 		org.joinmastodon.android.ContentAccessGate.accountChanged();
@@ -150,6 +151,7 @@ public class AccountSessionManager{
 			session.toContentValues(values);
 			db.insertWithOnConflict("accounts", null, values, SQLiteDatabase.CONFLICT_REPLACE);
 		});
+		NovelSyncWorker.enqueueForSelectedAccount(MastodonApp.context,session);
 		updateInstanceEmojis(instance, instance.getDomain());
 		if(PushSubscriptionManager.arePushNotificationsAvailable()){
 			session.getPushSubscriptionManager().registerAccountForPush(null);
@@ -200,14 +202,17 @@ public class AccountSessionManager{
 	public void setLastActiveAccountID(String id){
 		if(!sessions.containsKey(id))
 			throw new IllegalStateException("Account session "+id+" not found");
-		if(lastActiveAccountID!=null && !lastActiveAccountID.equals(id)){
+		boolean changed=!id.equals(lastActiveAccountID);
+		if(changed && lastActiveAccountID!=null){
 			AccountSession previous=sessions.get(lastActiveAccountID);
 			if(previous!=null){ previous.deactivateNBW(); previous.deactivateContentAccess(); }
 		}
 		lastActiveAccountID=id;
 		prefs.edit().putString("lastActiveAccount", id).apply();
-		getAccount(id).getNBWForumOptionsRepository().activate();
+		AccountSession selected=getAccount(id);
+		selected.getNBWForumOptionsRepository().activate();
 		org.joinmastodon.android.ContentAccessGate.accountChanged();
+		if(changed) NovelSyncWorker.enqueueForSelectedAccount(MastodonApp.context,selected);
 	}
 
 	public void removeAccount(String id){
@@ -228,11 +233,11 @@ public class AccountSessionManager{
 				new File(prefsDir, id+".xml").delete();
 			}
 		}
+		AccountSession selected=null;
 		if(id.equals(lastActiveAccountID)){
-			if(sessions.isEmpty())
-				lastActiveAccountID=null;
-			else
-				lastActiveAccountID=getLoggedInAccounts().get(0).getID();
+			List<AccountSession> remaining=getLoggedInAccounts();
+			if(!remaining.isEmpty()) selected=remaining.get(0);
+			lastActiveAccountID=selected==null ? null : selected.getID();
 			prefs.edit().putString("lastActiveAccount", lastActiveAccountID).apply();
 		}
 		runOnDbThread(db->{
@@ -248,6 +253,8 @@ public class AccountSessionManager{
 		maybeUpdateShortcuts();
 		E.post(new AccountLoggedOutEvent(id));
 		org.joinmastodon.android.ContentAccessGate.accountChanged();
+		if(selected!=null && selected.getID().equals(lastActiveAccountID))
+			NovelSyncWorker.enqueueForSelectedAccount(MastodonApp.context,selected);
 	}
 
 	@NonNull

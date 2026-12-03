@@ -225,13 +225,18 @@ interface NovelSyncDao {
 
 	@Upsert suspend fun setCheckpoint(checkpoint: NovelSyncCheckpointEntity)
 
+	@Query("SELECT EXISTS(SELECT 1 FROM novel_sync_outbox WHERE accountId = :accountId AND state = 'pending')")
+	fun hasPending(accountId: String): Boolean
+
 	@Query("SELECT * FROM novel_sync_outbox WHERE accountId = :accountId AND state = 'pending' ORDER BY clientUpdatedAt")
 	suspend fun pending(accountId: String): List<NovelSyncOutboxEntity>
 
 	@Upsert suspend fun enqueue(change: NovelSyncOutboxEntity)
 
-	@Query("DELETE FROM novel_sync_outbox WHERE accountId = :accountId AND identity = :identity")
-	suspend fun delete(accountId: String, identity: String)
+	@Query("""DELETE FROM novel_sync_outbox WHERE accountId = :accountId AND identity = :identity AND state = 'pending'
+		AND bookId = :bookId AND remoteBookId = :remoteBookId AND clientUpdatedAt = :clientUpdatedAt
+		AND payload = :payload AND deletedAt IS :deletedAt""")
+	suspend fun deleteIfUnchanged(accountId: String, identity: String, bookId: String, remoteBookId: String, clientUpdatedAt: Long, payload: String, deletedAt: Long?): Int
 
 	@Query("UPDATE novel_sync_outbox SET attempts = attempts + 1 WHERE accountId = :accountId AND identity = :identity")
 	suspend fun incrementAttempts(accountId: String, identity: String)

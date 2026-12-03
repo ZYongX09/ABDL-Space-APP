@@ -239,6 +239,15 @@ public class NBWLoginActivityTest{
 		assertEquals(1,NBWCallbackTaskFixtures.dispatches.size()); assertEquals(71,NBWCallbackTaskFixtures.dispatches.get(0).taskId);
 		assertEquals(2,LocalRequests.sent.size());
 	}
+	@Test @Config(sdk={28, 35}) public void backRetiresBrowserCompletionBeforeTheActivityIsDestroyed() throws Exception{
+		ActivityBackTestSupport.enablePlatformBack(NBWLoginActivity.class);
+		var lifecycle=open(); NBWLoginActivity page=lifecycle.get(); authorize(page);
+		ActivityBackTestSupport.commit(page);
+		assertTrue(page.isFinishing());
+		assertNull(route(NBWLoginFlowTest.completion()));
+		assertTrue(NBWCallbackTaskFixtures.dispatches.isEmpty());
+		assertEquals(1,LocalRequests.sent.size());
+	}
 	@Test public void missingDeniedForeignRootCanceledExpiredAndSwitchedOwnersNeverRouteOrExchange() throws Exception{
 		for(int invalidation=0;invalidation<7;invalidation++){
 			LocalSessions.active=null; LocalRequests.sent.clear(); NBWCallbackTaskFixtures.dispatches.clear();

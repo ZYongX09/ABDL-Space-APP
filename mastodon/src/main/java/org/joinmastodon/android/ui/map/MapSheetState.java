@@ -28,6 +28,7 @@ public final class MapSheetState{
 		height=page==Page.PERSON || page==Page.PIN ? Height.HALF : Height.EXPANDED;
 	}
 	public void setHeight(Height height){ this.height=locked()?Height.EXPANDED:height; }
+	public boolean hasBackAction(){ return locked() || page!=Page.NEARBY || height!=Height.COLLAPSED; }
 	public boolean back(){
 		if(locked()) return true;
 		if(page!=Page.NEARBY){ page=Page.NEARBY; height=Height.HALF; return true; }

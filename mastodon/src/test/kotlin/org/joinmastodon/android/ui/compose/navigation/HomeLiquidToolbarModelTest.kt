@@ -83,9 +83,25 @@ class HomeLiquidToolbarModelTest {
 
 	@Test
 	fun collapsedLeadingWidthTracksMeasuredTitleWithinBounds() {
-		assertEquals(96f, homeToolbarCollapsedWidthDp(20f), 0f)
-		assertEquals(172f, homeToolbarCollapsedWidthDp(100f), 0f)
-		assertEquals(260f, homeToolbarCollapsedWidthDp(300f), 0f)
+		val mdpi = { dp: Int -> dp }
+		val narrow = homeToolbarLeadingMaxWidthPx(320, mdpi)
+		val wide = homeToolbarLeadingMaxWidthPx(640, mdpi)
+		assertEquals(184, narrow)
+		assertEquals(96, homeToolbarCollapsedWidthPx(10, true, narrow, mdpi))
+		assertEquals(180, homeToolbarCollapsedWidthPx(100, true, narrow, mdpi))
+		assertEquals(156, homeToolbarCollapsedWidthPx(100, false, narrow, mdpi))
+		assertEquals(narrow, homeToolbarCollapsedWidthPx(300, true, narrow, mdpi))
+		assertEquals(380, homeToolbarCollapsedWidthPx(300, true, wide, mdpi))
+		assertEquals(0, homeToolbarLeadingMaxWidthPx(100, mdpi))
+	}
+
+	@Test
+	fun collapsedWidthUsesRoundedSlotsAtFractionalDensity() {
+		val density = { dp: Int -> (dp * 1.39f + .5f).toInt() }
+		val max = homeToolbarLeadingMaxWidthPx(500, density)
+		assertEquals(310, max)
+		assertEquals(211, homeToolbarCollapsedWidthPx(100, true, max, density))
+		assertEquals(178, homeToolbarCollapsedWidthPx(100, false, max, density))
 	}
 
 	@Test

@@ -105,6 +105,28 @@ public class ComposeNovelControllerTest{
 		success("/creator","{\"active\":false,\"eligible\":true,\"works\":["+work("w","book","published",42)+"]}");
 		assertEquals(1,Requests.sent.size());assertEquals(R.drawable.ic_language_24px,((org.robolectric.shadows.ShadowDrawable) org.robolectric.shadow.api.Shadow.extract(tool.getDrawable())).getCreatedFromResId());
 	}
+	@Test @Config(sdk={26,27,28})
+	public void pickerKeepsOwnerOrderWhenPublicChecksFinishOutOfOrder() throws Exception{
+		String first=work("w-z","柔软日常","published",42);
+		String second=work("w-a","雨停之前","published",42);
+		String hidden=work("hidden","下架","published",42);
+		success("/creator","{\"active\":true}");
+		success("/owner/works","{\"items\":["+first+","+hidden+","+second+"]}");
+		success("/works/w-a",second);
+		cb(last("/works/hidden")).onError(new MastodonErrorResponse("Not found",404,null));
+		assertEquals(activity.getString(R.string.language),tool.getContentDescription());
+		success("/works/w-z",first);
+		assertTrue(tool.performClick());
+		ShadowLooper.idleMainLooper();
+		AlertDialog picker=ShadowAlertDialog.getLatestAlertDialog();
+		assertNotNull(picker);
+		assertTrue(picker.isShowing());
+		List<RadioButton> rows=findAll(picker.getWindow().getDecorView(),RadioButton.class);
+		assertEquals(2,rows.size());
+		assertTrue(rows.get(0).getText().toString().startsWith("柔软日常\n"));
+		assertTrue(rows.get(1).getText().toString().startsWith("雨停之前\n"));
+	}
+
 	@Test public void nativeSearchSingleSelectionConfirmationPreviewReplaceAndRemove() throws Exception{
 		ready();assertEquals(R.drawable.ic_novel_rebuilt,((org.robolectric.shadows.ShadowDrawable) org.robolectric.shadow.api.Shadow.extract(tool.getDrawable())).getCreatedFromResId());tool.performLongClick();assertEquals(1,language.get());
 		tool.performClick();ShadowLooper.idleMainLooper();AlertDialog picker=ShadowAlertDialog.getLatestAlertDialog();assertNotNull(picker);assertTrue(picker.isShowing());

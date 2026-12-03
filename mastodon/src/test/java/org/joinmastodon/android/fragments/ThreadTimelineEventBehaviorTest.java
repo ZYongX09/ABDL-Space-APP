@@ -4,6 +4,9 @@ import static org.junit.Assert.*;
 
 import android.app.Fragment;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.View;
@@ -38,10 +41,14 @@ import org.joinmastodon.android.model.FilterContext;
 import org.joinmastodon.android.model.FilterResult;
 import org.joinmastodon.android.model.Instance;
 import org.joinmastodon.android.model.InstanceV1;
+import org.joinmastodon.android.model.Quote;
 import org.joinmastodon.android.model.Status;
 import org.joinmastodon.android.model.StatusContext;
+import org.joinmastodon.android.model.StatusModeration;
 import org.joinmastodon.android.ui.displayitems.FooterStatusDisplayItem;
+import org.joinmastodon.android.ui.displayitems.ModerationNoticeStatusDisplayItem;
 import org.joinmastodon.android.ui.displayitems.StatusDisplayItem;
+import org.joinmastodon.android.ui.utils.UiUtils;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -52,6 +59,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.LooperMode;
@@ -281,6 +289,60 @@ public class ThreadTimelineEventBehaviorTest{
 		assertNotNull(send);
 		assertEquals(content.url, send.getStringExtra(Intent.EXTRA_TEXT));
 		assertEquals(requests, LocalRequests.sent.size());
+	}
+
+	@Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(qualifiers="en-rUS-w393dp-h852dp-mdpi")
+	public void blockedPostKeepsNoticeWithoutOuterFrame() throws Exception{
+		String notice=StatusModeration.noticeFor("含违规内容");
+		Status root=status("p_root", null);
+		root.content=notice; // Server-stored notice on the detail route, even without a moderation DTO.
+		launchThread(root);
+		RecyclerView list=(RecyclerView)field(thread.getClass(), "list").get(thread);
+		list.setItemAnimator(null);
+		Status reply=status("c_quote", root.id);
+		reply.quote=new Quote();
+		reply.quote.state=Quote.State.ACCEPTED;
+		reply.quote.quotedStatus=status("p_quoted", null);
+		success(requestContext(false), context(List.of(), List.of(reply)));
+		lifecycle.get().getWindow().getDecorView().requestLayout(); idle();
+
+		View blockedRow=null, blockedFooter=null, quoteBody=null;
+		for(int i=0;i<list.getChildCount();i++){
+			View child=list.getChildAt(i);
+			if(!(list.getChildViewHolder(child) instanceof StatusDisplayItem.Holder<?> holder)
+					|| !(holder.getItem() instanceof StatusDisplayItem item)) continue;
+			if(root.id.equals(item.parentID)){
+				if(item instanceof ModerationNoticeStatusDisplayItem) blockedRow=child;
+				if(item instanceof FooterStatusDisplayItem) blockedFooter=child;
+			}
+			if(reply.id.equals(item.parentID) && item.isQuote && item.getType()==StatusDisplayItem.Type.TEXT) quoteBody=child;
+		}
+		assertNotNull(blockedRow);
+		assertNotNull(blockedFooter);
+		assertNotNull(quoteBody);
+		TextView label=blockedRow.findViewById(R.id.moderation_notice_text);
+		assertNotNull(label);
+		assertVisibleInList(list, label);
+		assertEquals(notice, label.getText().toString());
+		assertEquals(UiUtils.getThemeColor(label.getContext(), R.attr.colorModerationNoticeText), label.getCurrentTextColor());
+		assertTrue(thread.displayItems.stream().noneMatch(item->root.id.equals(item.parentID) && item.getType()==StatusDisplayItem.Type.TEXT));
+
+		// RecyclerView.onDraw draws the real list decorations without drawing the child views.
+		Bitmap decorations=Bitmap.createBitmap(list.getWidth(), list.getHeight(), Bitmap.Config.ARGB_8888);
+		try{
+			list.onDraw(new Canvas(decorations));
+			int blockedY=Math.round(blockedRow.getY())+blockedRow.getHeight()/2;
+			for(int x=0;x<decorations.getWidth();x++)
+				assertEquals("No frame around the blocked post", Color.TRANSPARENT, decorations.getPixel(x, blockedY));
+			Rect footerBounds=new Rect();
+			list.getDecoratedBoundsWithMargins(blockedFooter, footerBounds);
+			assertNotEquals("The inter-post divider is still drawn", Color.TRANSPARENT,
+					decorations.getPixel(decorations.getWidth()/2, footerBounds.bottom-1));
+			assertNotEquals("The regular quote border is still drawn", Color.TRANSPARENT,
+					decorations.getPixel(V.dp(48+16), Math.round(quoteBody.getY())+quoteBody.getHeight()/2));
+		}finally{
+			decorations.recycle();
+		}
 	}
 
 	@Test public void realListEventListenerUpdatesVisibleAndPreloadedContentNotReblogShells() throws Exception{

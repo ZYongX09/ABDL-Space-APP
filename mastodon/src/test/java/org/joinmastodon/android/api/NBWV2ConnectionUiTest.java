@@ -23,6 +23,7 @@ import android.widget.TextView;
 
 import androidx.core.view.ViewCompat;
 
+import org.joinmastodon.android.ActivityBackTestSupport;
 import org.joinmastodon.android.CompatibilityTestApplication;
 import org.joinmastodon.android.GlobalUserPreferences;
 import org.joinmastodon.android.MastodonApp;
@@ -368,6 +369,32 @@ public class NBWV2ConnectionUiTest{
 		assertNull(Shadow.<ShadowActivity>extract(page).getNextStartedActivity());
 		dialog.findViewById(R.id.nbw_fallback_done).performClick(); ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
 		assertFalse(dialog.isShowing()); assertFalse(page.isFinishing());
+	}
+
+	@Test @Config(sdk=35) public void platformBackClosesConsentThenPreservesBothConnectionExitModes() throws Exception{
+		ActivityBackTestSupport.enablePlatformBack(NBWPostRegisterActivity.class);
+		publishCapabilities("full", false);
+		for(boolean settings:new boolean[]{true,false}){
+			NBWPostRegisterActivity page=open(settings);
+			launchAuthorization(page);
+			page.findViewById(R.id.btn_nbw_settings).performClick();
+			Dialog dialog=ShadowDialog.getLatestDialog();
+			assertTrue(dialog instanceof NBWFallbackConsentSheet);
+			ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
+			ActivityBackTestSupport.commit(dialog);
+			ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS);
+			assertFalse(dialog.isShowing()); assertFalse(page.isFinishing());
+			assertNotNull(field(NBWPostRegisterActivity.class,"authorizationTicket").get(null));
+			ActivityBackTestSupport.commit(page);
+			assertTrue(page.isFinishing());
+			assertNull(field(NBWPostRegisterActivity.class,"authorizationTicket").get(null));
+			Intent next=Shadow.<ShadowActivity>extract(page).getNextStartedActivity();
+			if(settings) assertNull(next);
+			else{
+				assertNotNull(next);
+				assertEquals(org.joinmastodon.android.MainActivity.class.getName(),next.getComponent().getClassName());
+			}
+		}
 	}
 
 	@Test public void unknownExplicitAccountClosesRatherThanFallingBackToCurrentAccount(){

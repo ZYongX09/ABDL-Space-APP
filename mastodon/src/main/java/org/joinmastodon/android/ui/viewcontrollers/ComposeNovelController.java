@@ -49,8 +49,11 @@ import org.joinmastodon.android.ui.utils.UiUtils;
 import org.json.JSONObject;
 import org.parceler.Parcels;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import me.grishka.appkit.api.Callback;
@@ -184,7 +187,10 @@ public final class ComposeNovelController{
 			private void done(){
 				if(!current(g))return;
 				if(--remaining[0]==0){
-					visible.sort(java.util.Comparator.comparingInt(w->candidates.stream().map(Work::getId).toList().indexOf(w.getId())));
+					// Responses can finish out of order. Restore the owner list's first position per ID.
+					Map<String,Integer> order=new HashMap<>();
+					for(int i=0;i<candidates.size();i++) order.putIfAbsent(candidates.get(i).getId(),i);
+					visible.sort(Comparator.comparingInt(w->order.get(w.getId())));
 					publicWorks=List.copyOf(visible);updateTool();
 				}else verifyNext(candidates,visible,next,remaining,g);
 			}

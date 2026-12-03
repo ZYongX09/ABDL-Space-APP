@@ -12,6 +12,8 @@ import android.os.Bundle;
 import android.view.View;
 import android.widget.TextView;
 
+import org.joinmastodon.android.ActivityBackTestSupport;
+import org.joinmastodon.android.GlobalUserPreferences;
 import org.joinmastodon.android.R;
 import org.joinmastodon.android.ui.MediaCameraActivity;
 import org.junit.Test;
@@ -143,6 +145,28 @@ public class MediaCameraCertificationTest{
 		raw=photo(intent);
 		activity.onPhotoCaptured(raw);
 		assertFalse(raw.exists());
+	}
+
+	@Test @Config(sdk={28, 35}) public void backRetakesReviewBeforeReturningCancelled() throws Exception{
+		ActivityBackTestSupport.enablePlatformBack(MediaCameraActivity.class);
+		Intent intent=request();
+		var priorTheme=GlobalUserPreferences.theme;
+		GlobalUserPreferences.theme=GlobalUserPreferences.ThemePreference.LIGHT;
+		try(var lifecycle=launch(intent)){
+			MediaCameraActivity activity=lifecycle.get();
+			File raw=photo(intent);
+			activity.onPhotoCaptured(raw);
+			ActivityBackTestSupport.commit(activity);
+			assertFalse(activity.isFinishing());
+			assertFalse(raw.exists());
+			assertEquals(View.VISIBLE, activity.findViewById(R.id.camera_capture_controls).getVisibility());
+			ActivityBackTestSupport.commit(activity);
+			assertTrue(activity.isFinishing());
+			assertEquals(Activity.RESULT_CANCELED, shadowOf(activity).getResultCode());
+			assertNull(shadowOf(activity).getResultIntent());
+		}finally{
+			GlobalUserPreferences.theme=priorTheme;
+		}
 	}
 
 	@Test public void invalidPathFailsClosedWithoutDeletingCallerFile() throws Exception{

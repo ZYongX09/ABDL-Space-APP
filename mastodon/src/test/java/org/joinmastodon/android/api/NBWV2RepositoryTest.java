@@ -16,6 +16,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLooper;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -58,7 +59,7 @@ public class NBWV2RepositoryTest{
 		}, ()->cleared++, Runnable::run);
 	}
 	public static NBWCapabilities capabilities(String mode){
-		NBWCapabilities c=new NBWCapabilities(); c.schemaVersion=1; c.remoteMode=mode; c.reason="test"; c.policyRevision="policy-a";
+		NBWCapabilities c=new NBWCapabilities(); c.schemaVersion=1; c.remoteMode=mode; c.reason="local_only".equals(mode) ? "global_local_only" : "enabled"; c.policyRevision="policy-a";
 		c.binding=new NBWCapabilities.Binding(); c.binding.state="unbound";
 		c.authorization=new NBWCapabilities.Authorization(); c.authorization.state="missing"; c.authorization.lifetimePolicy="non_expiring";
 		c.fallback=new NBWCapabilities.Fallback(); c.fallback.fid=18; c.fallback.policyVersion=1; c.fallback.consented=false;
@@ -86,14 +87,47 @@ public class NBWV2RepositoryTest{
 		now++; repository.refreshIfExpired(); repository.refreshIfExpired(); assertEquals(2, transport.caps.size());
 		transport.caps.get(1).callback.success(capabilities("full")); assertEquals(2, transport.options.size());
 	}
-	@Test public void absentMalformedOrTimeoutMetadataFailsClosedWithoutInferringBinding(){
-		repository.activate(); transport.caps.get(0).callback.failure();
-		assertEquals(NBWForumOptionsRepository.State.LOCAL_ONLY, repository.getSnapshot().state); assertFalse(repository.getSnapshot().canRead());
+	@Test public void capabilitiesAndForumTransportFailuresPreserveOnlyTheInMemoryReadGrace(){
+		ready(); long generation=repository.getSnapshot().generation; int beforeClear=cleared;
+		boolean[] hidden={false}; var subscription=repository.observe(snapshot->hidden[0]=!snapshot.canRead() && !snapshot.canDisplayRemote);
+		repository.refreshNow(); transport.caps.get(1).callback.failure(new MastodonErrorResponse("Offline",503,null));
+		assertEquals(NBWForumOptionsRepository.State.UNAVAILABLE, repository.getSnapshot().state);
+		assertFalse(repository.getSnapshot().canRead()); assertTrue(repository.getSnapshot().canDisplayRemote);
+		assertEquals(generation,repository.getSnapshot().generation); assertEquals(beforeClear,cleared); assertFalse(hidden[0]);
+		now=NBWForumOptionsRepository.DISPLAY_GRACE_MS+1; ShadowLooper.idleMainLooper(NBWForumOptionsRepository.DISPLAY_GRACE_MS+1,java.util.concurrent.TimeUnit.MILLISECONDS);
+		assertFalse(repository.getSnapshot().canDisplayRemote); assertTrue(hidden[0]);
+		subscription.cancel();
+	}
+	@Test public void malformedCapabilitiesAreUnavailableAndOptionsFailureNeverDisablesRead(){
+		ready(); long generation=repository.getSnapshot().generation;
 		repository.refreshNow(); NBWCapabilities bad=capabilities("full"); bad.authorization.state="future-state";
-		transport.caps.get(1).callback.success(bad); assertFalse(repository.getSnapshot().canWrite()); assertEquals(0, transport.options.size());
-		repository.refreshNow(); transport.caps.get(2).callback.success(capabilities("full"));
-		NBWForumOptions invalid=options(); invalid.schemaVersion=99; transport.options.get(0).callback.success(invalid);
-		assertEquals(NBWForumOptionsRepository.State.LOCAL_ONLY, repository.getSnapshot().state);
+		transport.caps.get(1).callback.success(bad); assertEquals(NBWForumOptionsRepository.State.UNAVAILABLE,repository.getSnapshot().state);
+		assertTrue(repository.getSnapshot().canDisplayRemote); assertEquals(generation,repository.getSnapshot().generation);
+		now=NBWForumOptionsRepository.TTL_MS; repository.refreshNow(); transport.caps.get(2).callback.success(capabilities("full"));
+		Pending<NBWForumOptions> options=transport.options.get(1); options.callback.failure(new MastodonErrorResponse("Offline",503,null));
+		assertEquals(NBWForumOptionsRepository.State.STALE,repository.getSnapshot().state); assertTrue(repository.getSnapshot().canRead());
+	}
+	@Test public void olderBackendPolicyFailureNeverActsAsAConfirmedShutdown(){
+		ready(); long generation=repository.getSnapshot().generation;
+		repository.refreshNow();
+		NBWCapabilities unavailable=capabilities("local_only"); unavailable.reason="policy_unavailable";
+		transport.caps.get(1).callback.success(unavailable);
+		assertEquals(generation,repository.getSnapshot().generation);
+		assertTrue(repository.getSnapshot().canDisplayRemote);
+		assertFalse(repository.getSnapshot().canRead());
+		assertFalse(repository.getSnapshot().explicitlyDisabled);
+	}
+	@Test public void accountAuthorizationFailureEndsDisplayGraceAndCancelsRemoteRequests(){
+		ready(); boolean[] canceled={false}; long ticket=repository.registerRemote(()->canceled[0]=true,false);
+		repository.refreshNow(); transport.caps.get(1).callback.failure(new MastodonErrorResponse("Forbidden",403,null));
+		assertTrue(canceled[0]); assertFalse(repository.isCurrentRemote(ticket));
+		assertFalse(repository.getSnapshot().canDisplayRemote); assertFalse(repository.getSnapshot().canWrite());
+		assertFalse(repository.getSnapshot().explicitlyDisabled);
+	}
+	@Test public void explicitLocalOnlyStillInvalidatesAndClearsRemoteRows(){
+		ready(); boolean[] canceled={false}; long ticket=repository.registerRemote(()->canceled[0]=true,false);
+		repository.refreshNow(); transport.caps.get(1).callback.success(capabilities("local_only"));
+		assertTrue(canceled[0]); assertFalse(repository.isCurrentRemote(ticket)); assertEquals(NBWForumOptionsRepository.State.LOCAL_ONLY,repository.getSnapshot().state); assertTrue(cleared>0);
 	}
 	@Test public void localOnlyCancelsRemoteRequestsAndDiscardsLateAccountGeneration(){
 		ready(); boolean[] canceled={false}; long old=repository.registerRemote(()->canceled[0]=true, true);

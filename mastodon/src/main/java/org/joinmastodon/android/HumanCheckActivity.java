@@ -48,6 +48,7 @@ import org.joinmastodon.android.auth.HumanCheckCoordinator;
 import org.joinmastodon.android.auth.HumanCheckCoordinator.Handle;
 import org.joinmastodon.android.auth.HumanCheckCoordinator.Phase;
 import org.joinmastodon.android.auth.HumanCheckCoordinator.Snapshot;
+import org.joinmastodon.android.ui.navigation.ActivityBackAction;
 import org.joinmastodon.android.ui.utils.UiUtils;
 
 import java.io.ByteArrayInputStream;
@@ -72,6 +73,7 @@ public class HumanCheckActivity extends Activity{
 	private final Runnable lifetime=this::render;
 	private final Runnable slow=()->{ if(modalStatus!=null && initializing()) modalStatus.setText(R.string.human_check_slow); };
 	private final Runnable timeout=()->{ if(initializing()) componentFailure(R.string.human_check_timeout); };
+	private Runnable unregisterBack;
 
 	public static Intent intent(Context context, Handle handle){
 		return new Intent(context, HumanCheckActivity.class).putExtra(EXTRA_GENERATION, handle.generation).putExtra(EXTRA_OWNER, handle.owner);
@@ -100,6 +102,7 @@ public class HumanCheckActivity extends Activity{
 		configureProgress(progress);
 		GradientDrawable pill=new GradientDrawable(); pill.setColor(UiUtils.getThemeColor(this, R.attr.colorM3Primary)); pill.setCornerRadius(dp(100)); start.setBackground(pill);
 		findViewById(R.id.human_check_back).setOnClickListener(view->cancelParent());
+		unregisterBack=ActivityBackAction.register(this, this::handleBack);
 		start.setOnClickListener(view->{
 			Snapshot snapshot=coordinator.snapshot(handle);
 			if(snapshot!=null && snapshot.canQuery) coordinator.query(handle);
@@ -271,7 +274,12 @@ public class HumanCheckActivity extends Activity{
 		if(handle!=null) coordinator.cancel(handle);
 		terminal=true; handler.removeCallbacksAndMessages(null); destroyModal(); setResult(RESULT_CANCELED); finish();
 	}
-	@Override public void onBackPressed(){ if(modal!=null) coordinator.cancelAttempt(handle, R.string.human_check_failed); else cancelParent(); }
+	private void handleBack(){
+		// A focused Dialog owns Back. If it opened during an Activity gesture, don't cancel the parent.
+		if(modal!=null) coordinator.cancelAttempt(handle, R.string.human_check_failed);
+		else cancelParent();
+	}
+	@Override public void onBackPressed(){ handleBack(); }
 	@Override protected void onResume(){ super.onResume(); if(handle!=null && !terminal) render(); }
 	@Override protected void onSaveInstanceState(Bundle out){
 		if(handle!=null){ out.putLong(EXTRA_GENERATION, handle.generation); out.putLong(EXTRA_OWNER, entryOwner); }
@@ -279,6 +287,7 @@ public class HumanCheckActivity extends Activity{
 		super.onSaveInstanceState(out);
 	}
 	@Override protected void onDestroy(){
+		if(unregisterBack!=null) unregisterBack.run();
 		handler.removeCallbacksAndMessages(null); destroyModal();
 		if(!terminal || isChangingConfigurations()) coordinator.detachUi(handle);
 		super.onDestroy();

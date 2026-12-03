@@ -108,7 +108,11 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 	}
 	@Override public View onCreateView(LayoutInflater inflater,ViewGroup container,Bundle state){
 		destroyed=false; generation++;
-		overlay=new FriendMapOverlay(getActivity(),this); overlay.setNavigationInsets(topInset,bottomInset); overlay.showLoadingGate();
+		overlay=new FriendMapOverlay(getActivity(),this);
+		overlay.setBackStateListener(()->{
+			if(getActivity() instanceof org.joinmastodon.android.ui.navigation.StackBackActivity host) host.refreshBackCallbacks();
+		});
+		overlay.setNavigationInsets(topInset,bottomInset); overlay.showLoadingGate();
 		updateActivityState(); return overlay;
 	}
 	public void setNavigationInsets(int top,int bottom){ topInset=Math.max(0,top); bottomInset=Math.max(0,bottom); if(overlay!=null) overlay.setNavigationInsets(topInset,bottomInset); }
@@ -535,6 +539,7 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		settingsRequest=presenceRequest=viewportRequest=null;
 		if(locationRequest!=null){ locationRequest.cancel(); locationRequest=null; }
 	}
+	public boolean hasBackAction(){ return overlay!=null && overlay.hasBackAction(); }
 	public boolean onBackPressed(){ return overlay!=null && overlay.onBackPressed(); }
 	@Override public void onStart(){ super.onStart(); if(provider!=null && active) provider.onStart(); }
 	@Override public void onResume(){ super.onResume(); resumed=true; updateActivityState(); refreshAfterGate(); }

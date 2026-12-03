@@ -197,6 +197,10 @@ public final class FriendMapOverlay extends FrameLayout{
 		verificationGate.addView(gateScroll,new LayoutParams(-1,-1));
 		verificationGate.setVisibility(GONE); addView(verificationGate,new LayoutParams(-1,-1));
 	}
+	private Runnable backStateListener;
+	public boolean hasBackAction(){ return accessBlocked() || sheetState.hasBackAction(); }
+	public void setBackStateListener(Runnable listener){ backStateListener=listener; }
+	private void notifyBackState(){ if(backStateListener!=null) backStateListener.run(); }
 	private boolean accessBlocked(){ return access!=MapModels.Access.READY || sheetState.consentRequired(); }
 	private void renderAccessGate(CharSequence error){
 		gateColumn.removeAllViews();
@@ -226,6 +230,7 @@ public final class FriendMapOverlay extends FrameLayout{
 		mapHost.setImportantForAccessibility(blocked?IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:IMPORTANT_FOR_ACCESSIBILITY_AUTO);
 		panel.setImportantForAccessibility(!blocked||decision?IMPORTANT_FOR_ACCESSIBILITY_AUTO:IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
 		updateGateBackdrop(); applyPrivacyProgress(privacyProgress);
+		notifyBackState();
 	}
 	private void updateGateBackdrop(){
 		boolean blur=access==MapModels.Access.VERIFICATION && Build.VERSION.SDK_INT>=31 && isHardwareAccelerated()
@@ -308,6 +313,7 @@ public final class FriendMapOverlay extends FrameLayout{
 		for(MapGlassMaterial material:materials) material.setSampleSource(source);
 	}
 	public void dispose(){
+		backStateListener=null;
 		if(animator!=null) animator.cancel();
 		if(privacyAnimator!=null) privacyAnimator.cancel();
 		if(Build.VERSION.SDK_INT>=31) mapHost.setRenderEffect(null);

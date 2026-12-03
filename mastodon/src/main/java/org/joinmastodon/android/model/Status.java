@@ -148,6 +148,16 @@ public class Status extends BaseModel implements DisplayItemsParent, Searchable 
 
 	public Status(){}
 
+	/** A local mirrored post (p_ with NBW sync metadata) is still a local post. */
+	public boolean containsNBWRemoteContent(){ return containsNBWRemoteContent(0); }
+
+	private boolean containsNBWRemoteContent(int depth){
+		if(depth>4) return false;
+		return id!=null && id.startsWith("nbw_") || account!=null && account.id!=null && account.id.startsWith("nbw_")
+				|| reblog!=null && reblog.containsNBWRemoteContent(depth+1)
+				|| quote!=null && quote.quotedStatus!=null && quote.quotedStatus.containsNBWRemoteContent(depth+1);
+	}
+
 	@Override
 	public void postprocess() throws ObjectValidationException{
 		super.postprocess();

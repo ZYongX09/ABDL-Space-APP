@@ -7,7 +7,6 @@ import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -42,9 +41,7 @@ import org.joinmastodon.android.ui.PhotoLayoutHelper;
 import org.joinmastodon.android.ui.displayitems.AccountStatusDisplayItem;
 import org.joinmastodon.android.ui.displayitems.GapStatusDisplayItem;
 import org.joinmastodon.android.ui.displayitems.HashtagStatusDisplayItem;
-import org.joinmastodon.android.ui.displayitems.HeaderStatusDisplayItem;
 import org.joinmastodon.android.ui.displayitems.MediaGridStatusDisplayItem;
-import org.joinmastodon.android.ui.displayitems.ModerationNoticeStatusDisplayItem;
 import org.joinmastodon.android.ui.displayitems.NestedQuoteStatusDisplayItem;
 import org.joinmastodon.android.ui.displayitems.PollFooterStatusDisplayItem;
 import org.joinmastodon.android.ui.displayitems.PollOptionStatusDisplayItem;
@@ -137,48 +134,73 @@ public abstract class BaseStatusListFragment<T extends DisplayItemsParent> exten
 	private org.joinmastodon.android.translation.PostTranslationCoordinator.Cancelable translationPreferencesSubscription;
 	private boolean translationScreenActive;
 	private final Runnable translationVisibilityCheck=this::checkVisibleTranslations;
-	private boolean hideNBWRemoteItems(){
-		var session=AccountSessionManager.getInstance().tryGetAccount(accountID);
-		return session!=null && !session.getNBWForumOptionsRepository().getSnapshot().canRead();
-	}
-	private boolean isNBWRemoteItem(T item){
+	protected boolean retainDisplayedNBW(){ return false; }
+	protected void onNBWAvailabilityChanged(org.joinmastodon.android.api.session.NBWForumOptionsRepository.Snapshot snapshot, boolean revisionChanged){}
+	protected boolean isNBWRemoteItem(T item){
 		if(item instanceof SearchResult result && result.account!=null)
 			return result.account.id!=null && result.account.id.startsWith("nbw_");
 		Status status=asStatus(item);
 		return status!=null && status.id!=null && status.id.startsWith("nbw_")
 				|| item.getID()!=null && item.getID().startsWith("nbw_");
 	}
-	private boolean pruneNBWRemoteItems(){
+	protected final boolean pruneNBWRemoteItems(){
 		HashSet<String> hiddenParents=new HashSet<>();
 		for(T item:data) if(isNBWRemoteItem(item)) hiddenParents.add(item.getID());
 		for(T item:preloadedData) if(isNBWRemoteItem(item)) hiddenParents.add(item.getID());
 		boolean changed=data.removeIf(this::isNBWRemoteItem);
 		changed|=preloadedData.removeIf(this::isNBWRemoteItem);
-		knownStatuses.entrySet().removeIf(item->item.getKey().startsWith("nbw_"));
+		knownStatuses.entrySet().removeIf(item->hiddenParents.contains(item.getKey()) || item.getKey().startsWith("nbw_"));
 		knownAccounts.entrySet().removeIf(item->item.getKey().startsWith("nbw_"));
 		changed|=displayItems.removeIf(item->hiddenParents.contains(item.parentID)
 				|| item.parentID!=null && item.parentID.startsWith("nbw_"));
 		return changed;
 	}
 	private List<T> visibleNBWItems(List<T> items){
-		if(!hideNBWRemoteItems()) return items;
-		// Thread roots and created replies arrive as immutable singleton lists. Never mutate
-		// callers or a subList owned by AppKit's preloader; data has already been appended there.
+		var session=AccountSessionManager.getInstance().tryGetAccount(accountID);
+		if(session!=null && session.getNBWForumOptionsRepository().getSnapshot().canRead()) return items;
+		// AppKit may have just promoted its preloaded list. A display grace is not
+		// permission to append new remote rows (including these previously off-screen rows).
 		ArrayList<T> visible=new ArrayList<>(items);
 		visible.removeIf(this::isNBWRemoteItem);
-		pruneNBWRemoteItems();
+		if(retainDisplayedNBW()){
+			Set<String> displayed=displayItems.stream().map(item->item.parentID).collect(Collectors.toSet());
+			data.removeIf(item->isNBWRemoteItem(item) && !displayed.contains(item.getID()));
+			preloadedData.removeIf(this::isNBWRemoteItem);
+		}else pruneNBWRemoteItems();
 		return visible;
 	}
 	private void applyNBWMode(){
 		var session=AccountSessionManager.getInstance().tryGetAccount(accountID);
-		if(session==null) return;
+		if(session==null){
+			if(pruneNBWRemoteItems()) updateList();
+			return;
+		}
 		var snapshot=session.getNBWForumOptionsRepository().getSnapshot();
 		boolean revisionChanged=observedNBWGeneration>=0 && observedNBWGeneration!=snapshot.generation;
 		observedNBWGeneration=snapshot.generation;
-		if(!revisionChanged && snapshot.canRead()) return;
+		onNBWAvailabilityChanged(snapshot,revisionChanged);
 		// Each NBW media viewer owns its lease; local p_/c_ media must not be closed here.
-		if(pruneNBWRemoteItems() && adapter!=null) adapter.notifyDataSetChanged();
+		if(revisionChanged || !snapshot.canRead() && !retainDisplayedNBW()){
+			if(pruneNBWRemoteItems()) updateList();
+		}
 	}
+	private static final int QUOTE_SIDE_INSET=12; // dp
+	private int laidOutMediaListWidth, laidOutMediaDensity;
+	private final Runnable updateImagesForMediaWidth=()->{
+		if(imgLoader!=null && laidOutMediaListWidth>0)
+			imgLoader.updateImages();
+	};
+	private final View.OnLayoutChangeListener mediaWidthListener=(view, l, t, r, b, oldL, oldT, oldR, oldB)->{
+		int width=Math.max(0, view.getWidth()-view.getPaddingLeft()-view.getPaddingRight());
+		int density=view.getResources().getDisplayMetrics().densityDpi;
+		if(width==laidOutMediaListWidth && density==laidOutMediaDensity)
+			return;
+		laidOutMediaListWidth=width;
+		laidOutMediaDensity=density;
+		view.removeCallbacks(updateImagesForMediaWidth);
+		if(width>0)
+			view.post(updateImagesForMediaWidth);
+	};
 	private boolean retryFailedImagesScheduled;
 	private final Runnable retryFailedImagesRunnable=()->{
 		retryFailedImagesScheduled=false;
@@ -618,6 +640,7 @@ public abstract class BaseStatusListFragment<T extends DisplayItemsParent> exten
 			@Override public void onChildViewDetachedFromWindow(@NonNull View child){ scheduleTranslationVisibilityCheck(); }
 		});
 		list.addItemDecoration(new StatusListItemDecoration());
+		list.addOnLayoutChangeListener(mediaWidthListener);
 		TypedArray ta=getContext().obtainStyledAttributes(new int[]{android.R.attr.selectableItemBackground});
 		Drawable defaultSelector=ta.getDrawable(0);
 		ta.recycle();
@@ -1057,7 +1080,7 @@ public abstract class BaseStatusListFragment<T extends DisplayItemsParent> exten
 	}
 
 	protected int getListWidthForMediaLayout(){
-		return list.getWidth();
+		return list==null ? 0 : Math.max(0, list.getWidth()-list.getPaddingLeft()-list.getPaddingRight());
 	}
 
 	protected boolean wantsOverlaySystemNavigation(){
@@ -1365,6 +1388,9 @@ public abstract class BaseStatusListFragment<T extends DisplayItemsParent> exten
 		if(list!=null){
 			list.removeCallbacks(retryFailedImagesRunnable);
 			retryFailedImagesScheduled=false;
+			list.removeOnLayoutChangeListener(mediaWidthListener);
+			list.removeCallbacks(updateImagesForMediaWidth);
+			laidOutMediaListWidth=laidOutMediaDensity=0;
 		}
 		super.onDestroyView();
 	}
@@ -1419,13 +1445,20 @@ public abstract class BaseStatusListFragment<T extends DisplayItemsParent> exten
 
 		@Override
 		public ImageLoaderRequest getImageRequest(int position, int image){
-			return org.joinmastodon.android.ui.utils.ContentMediaImageDownloader.scoped(displayItems.get(position).getImageRequest(image));
+			StatusDisplayItem item=displayItems.get(position);
+			ImageLoaderRequest request;
+			if(item instanceof MediaGridStatusDisplayItem media){
+				int rowWidth=laidOutMediaListWidth-(item.isQuote ? 2*V.dp(QUOTE_SIDE_INSET) : 0);
+				request=media.getImageRequest(image, rowWidth);
+			}else{
+				request=item.getImageRequest(image);
+			}
+			return org.joinmastodon.android.ui.utils.ContentMediaImageDownloader.scoped(request);
 		}
 	}
 
 	private class StatusListItemDecoration extends RecyclerView.ItemDecoration{
 		private Paint dividerPaint=new Paint();
-		private Paint moderationOutlinePaint=new Paint();
 		private Drawable quoteBorder=getResources().getDrawable(R.drawable.bg_inline_status, getActivity().getTheme()).mutate();
 		private ArrayList<StatusDisplayItem.Holder<?>> itemsTopToBottom=new ArrayList<>();
 
@@ -1433,10 +1466,6 @@ public abstract class BaseStatusListFragment<T extends DisplayItemsParent> exten
 			dividerPaint.setColor(UiUtils.getThemeColor(getActivity(), R.attr.colorM3OutlineVariant));
 			dividerPaint.setStyle(Paint.Style.STROKE);
 			dividerPaint.setStrokeWidth(V.dp(0.5f));
-			moderationOutlinePaint.setColor(UiUtils.getThemeColor(getActivity(), R.attr.colorModerationPostOutline));
-			moderationOutlinePaint.setStyle(Paint.Style.STROKE);
-			moderationOutlinePaint.setStrokeWidth(V.dp(1));
-			moderationOutlinePaint.setAntiAlias(true);
 		}
 
 		@Override
@@ -1458,7 +1487,6 @@ public abstract class BaseStatusListFragment<T extends DisplayItemsParent> exten
 				}
 			}
 			itemsTopToBottom.sort((v1, v2)->Float.compare(v1.itemView.getY(), v2.itemView.getY()));
-			drawModerationOutlines(c, parent);
 
 			boolean insideQuote=false;
 			int quoteTop=0;
@@ -1504,7 +1532,7 @@ public abstract class BaseStatusListFragment<T extends DisplayItemsParent> exten
 			RecyclerView.ViewHolder holder=parent.getChildViewHolder(view);
 			if(holder instanceof StatusDisplayItem.Holder<?> ih && ih.getItem() instanceof StatusDisplayItem item){
 				if(item.isQuote){
-					outRect.left=outRect.right=V.dp(12);
+					outRect.left=outRect.right=V.dp(QUOTE_SIDE_INSET);
 					if(item.getType()==StatusDisplayItem.Type.HEADER_COMPACT){
 						outRect.top=V.dp(8);
 					}
@@ -1523,42 +1551,6 @@ public abstract class BaseStatusListFragment<T extends DisplayItemsParent> exten
 					}
 				}
 			}
-		}
-
-		/** A single thin neutral frame per attached blocked row group, keyed by parentID. */
-		private void drawModerationOutlines(Canvas c, RecyclerView parent){
-			int width=parent.getWidth();
-			if(width<=0) return;
-			float inset=V.dp(8), radius=V.dp(14);
-			for(int i=0;i<itemsTopToBottom.size();i++){
-				StatusDisplayItem.Holder<?> first=itemsTopToBottom.get(i);
-				StatusDisplayItem firstItem=(StatusDisplayItem) first.getItem();
-				String parentID=firstItem.parentID;
-				int last=i;
-				float top=first.itemView.getY(), bottom=top+first.itemView.getHeight();
-				while(last+1<itemsTopToBottom.size()){
-					StatusDisplayItem.Holder<?> next=itemsTopToBottom.get(last+1);
-					if(!((StatusDisplayItem) next.getItem()).parentID.equals(parentID)) break;
-					last++;
-					bottom=next.itemView.getY()+next.itemView.getHeight();
-				}
-				i=last;
-				if(!isBlockedRowGroup(first) || bottom<=top) continue;
-				moderationOutlinePaint.setAlpha(Math.round(first.itemView.getAlpha()*255));
-				c.drawRoundRect(new RectF(inset, top, width-inset, bottom), radius, radius, moderationOutlinePaint);
-			}
-		}
-
-		private boolean isBlockedRowGroup(StatusDisplayItem.Holder<?> holder){
-			int pos=holder.getAbsoluteAdapterPosition()-getMainAdapterOffset();
-			if(pos<0 || pos>=displayItems.size()) return false;
-			StatusDisplayItem item=displayItems.get(pos);
-			int start=pos;
-			while(start>0 && displayItems.get(start-1).parentID.equals(item.parentID)) start--;
-			StatusDisplayItem first=displayItems.get(start);
-			if(first instanceof HeaderStatusDisplayItem header)
-				return org.joinmastodon.android.model.StatusModerationSupport.isBlocked(header.status);
-			return first instanceof ModerationNoticeStatusDisplayItem notice && notice.notice!=null;
 		}
 
 		private boolean needDrawDivider(RecyclerView.ViewHolder holder, RecyclerView.ViewHolder siblingHolder){

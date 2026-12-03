@@ -6,6 +6,7 @@ import androidx.compose.ui.res.stringResource
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -125,7 +126,10 @@ class NovelAppActivity : ComponentActivity(), NavigationEventDispatcherOwner {
             CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides this, LocalNovelAccount provides account) {
                 NovelTheme(account) {
                     val state by vm.state.collectAsState()
-                    BackHandler { goBack() }
+                    BackHandler(
+                        enabled = shouldHandleNovelAppBack(Build.VERSION.SDK_INT, state.pages, externalDetailRoot),
+                        onBack = ::goBack,
+                    )
                     NovelAppContent(state, vm, GlobalUserPreferences.isIosLiquidNavigationEnabled(), ::goBack,
                         onRead = { work, chapter -> startActivity(NovelReaderActivity.intent(this, account, work.id, chapter)) },
                         onCreate = { work, local, mode -> startActivity(NovelCreationActivity.intent(this, account, work, local, mode)) },
@@ -197,6 +201,10 @@ private fun Intent.novelWorkEntry() = getStringExtra(NovelAppActivity.EXTRA_WORK
 private fun Intent.novelChapterEntry() = getStringExtra(NovelAppActivity.EXTRA_CHAPTER_ID)?.takeIf { it.isNotBlank() }
 private fun NovelPage.isRoot() = this == NovelPage.Store || this == NovelPage.Shelf || this == NovelPage.Creator
 private fun validNovelPageId(id: String) = id.isNotBlank() && id.length <= 256 && id.none { it.isISOControl() }
+
+// Shelf/Creator still go to Store. Shared-view entries still need goBack()/finish() for their return transition.
+internal fun shouldHandleNovelAppBack(sdk: Int, pages: List<NovelPage>, externalDetailRoot: Boolean): Boolean =
+    sdk < Build.VERSION_CODES.TIRAMISU || externalDetailRoot || pages.singleOrNull() != NovelPage.Store
 
 /** Only navigation identifiers are persisted, never bodies, drafts, eligibility or server results. */
 internal fun saveNovelAppNavigation(state: NovelAppState, entry: Intent, externalDetailRoot: Boolean): Bundle? {

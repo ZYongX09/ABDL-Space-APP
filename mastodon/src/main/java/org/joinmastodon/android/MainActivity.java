@@ -38,6 +38,7 @@ import org.joinmastodon.android.chat.ui.ChatFragment;
 import org.joinmastodon.android.fragments.AssistContentProviderFragment;
 import org.joinmastodon.android.fragments.ComposeFragment;
 import org.joinmastodon.android.fragments.HomeFragment;
+import org.joinmastodon.android.fragments.HomeTimelineFragment;
 import org.joinmastodon.android.fragments.ProfileFragment;
 import org.joinmastodon.android.fragments.SplashFragment;
 import org.joinmastodon.android.fragments.ThreadFragment;
@@ -52,15 +53,20 @@ import org.joinmastodon.android.model.SearchResults;
 import org.joinmastodon.android.model.verification.VerificationLink;
 import org.joinmastodon.android.fragments.settings.BabyVerificationResultFragment;
 import org.joinmastodon.android.security.AppSecurity;
+import org.joinmastodon.android.startup.HomeStartupMetrics;
+import org.joinmastodon.android.startup.HomeStartupMetrics.Phase;
 import org.joinmastodon.android.startup.StartupLogoView;
 import org.joinmastodon.android.startup.StartupWarmup;
 import org.joinmastodon.android.ui.M3AlertDialogBuilder;
+import org.joinmastodon.android.ui.navigation.StackBackActivity;
 import org.joinmastodon.android.ui.utils.UiUtils;
 import org.joinmastodon.android.updater.GithubSelfUpdater;
 import org.parceler.Parcels;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.BooleanSupplier;
 
 import androidx.annotation.Nullable;
 import androidx.lifecycle.Lifecycle;
@@ -71,7 +77,6 @@ import androidx.lifecycle.ViewModelStoreOwner;
 import androidx.savedstate.SavedStateRegistry;
 import androidx.savedstate.SavedStateRegistryController;
 import androidx.savedstate.SavedStateRegistryOwner;
-import me.grishka.appkit.FragmentStackActivity;
 import me.grishka.appkit.Nav;
 import me.grishka.appkit.api.Callback;
 import me.grishka.appkit.api.ErrorResponse;
@@ -80,7 +85,7 @@ import org.joinmastodon.android.ui.compose.ComposeLifecycleHelperKt;
 import org.joinmastodon.android.ui.utils.LocationUtils;
 import androidx.core.app.ActivityCompat;
 
-public class MainActivity extends FragmentStackActivity implements LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner, StartupLogoView.SurfaceOwner {
+public class MainActivity extends StackBackActivity implements LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner, StartupLogoView.SurfaceOwner {
 	private static final String TAG="MainActivity";
 	public static final String EXTRA_OPEN_SOURCE_LICENSES="open_source_licenses";
 	private final LifecycleRegistry lifecycleRegistry=new LifecycleRegistry(this);
@@ -105,7 +110,11 @@ public class MainActivity extends FragmentStackActivity implements LifecycleOwne
 	private View startupLogo;
 	private ViewGroup startupLogoHost;
 	private boolean startupReady, launchPermissionPending, startupUsesPlatform, startupInterruptedByLock;
-	private ViewTreeObserver startupObserver;
+	private ViewTreeObserver startupObserver, usableFrameObserver;
+	private HomeStartupMetrics homeStartupMetrics;
+	private boolean usableFrameQueued;
+	private long usableFrameGeneration;
+	private final ViewTreeObserver.OnPreDrawListener usableFrameCheck=this::checkUsableStartupFrame;
 	private final Runnable deferredLaunchWork=this::runDeferredLaunchWork;
 	private final ViewTreeObserver.OnPreDrawListener startupDestination=this::checkStartupDestination;
 	private final Runnable startupLogoWakeup=()->getWindow().getDecorView().invalidate();
@@ -125,12 +134,54 @@ public class MainActivity extends FragmentStackActivity implements LifecycleOwne
 		}
 	}
 
-	@Override
-	public void onBackPressed(){
-		Fragment top=getTopmostFragment();
-		if(top instanceof HomeFragment homeFragment && homeFragment.onBackPressed())
-			return;
-		super.onBackPressed();
+	@Override protected boolean handleLegacyBack(Fragment top){
+		return top instanceof HomeFragment home && home.onBackPressed();
+	}
+
+	@Override protected Runnable preferredBackAction(Fragment top){
+		return top instanceof HomeFragment home ? home.getHomeBackAction() : null;
+	}
+
+	@Override protected boolean canCommitBack(){ return !AppSecurity.isLocked(); }
+
+	private boolean isGestureAccountCurrent(AccountSession session,org.joinmastodon.android.model.Token token,String tokenValue){
+		return AccountSessionManager.getInstance().getLastActiveAccount()==session
+				&& (session==null || session.token==token && Objects.equals(tokenValue,token==null ? null : token.accessToken));
+	}
+
+	@Override protected BooleanSupplier backOwner(){
+		AccountSession session=AccountSessionManager.getInstance().getLastActiveAccount();
+		var token=session==null ? null : session.token;
+		String value=token==null ? null : token.accessToken;
+		return ()->canCommitBack() && isGestureAccountCurrent(session,token,value);
+	}
+
+	@Override protected BooleanSupplier previewPermission(Fragment outgoing,Fragment underneath){
+		// Only known full-page views: do not draw WebView, map surfaces, verification or draft UI as a preview.
+		if(!(underneath instanceof HomeFragment || underneath instanceof ThreadFragment || underneath instanceof ProfileFragment)) return ()->false;
+		if(underneath instanceof HomeFragment home && !home.canPreviewBackDestination()) return ()->false;
+		AccountSession session=AccountSessionManager.getInstance().getLastActiveAccount();
+		if(session==null || !session.activated || !fragmentMatchesPreviewAccount(outgoing,session) || !fragmentMatchesPreviewAccount(underneath,session)) return ()->false;
+		var token=session.token;
+		if(token==null || token.accessToken==null) return ()->false;
+		String value=token.accessToken;
+		boolean requiresContentLease=ContentAccessCoordinator.applies(session);
+		var owner=requiresContentLease ? session.getContentAccessCoordinator().capture() : null;
+		if(requiresContentLease && owner==null) return ()->false;
+		var nbw=session.getNBWForumOptionsRepository();
+		var confirmedNBW=nbw.getSnapshot();
+		return ()->{
+			var currentNBW=nbw.getSnapshot();
+			return canCommitBack() && isGestureAccountCurrent(session,token,value)
+					&& (owner==null || owner.canRead()) && (getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_SECURE)==0
+					&& currentNBW.generation==confirmedNBW.generation && currentNBW.canDisplayRemote==confirmedNBW.canDisplayRemote
+					&& (!(underneath instanceof HomeFragment home) || home.canPreviewBackDestination());
+		};
+	}
+
+	private static boolean fragmentMatchesPreviewAccount(Fragment fragment,AccountSession session){
+		Bundle arguments=fragment.getArguments();
+		return arguments!=null && session.getID().equals(arguments.getString("account"));
 	}
 
 	@Override
@@ -144,6 +195,7 @@ public class MainActivity extends FragmentStackActivity implements LifecycleOwne
 		lifecycleRegistry.setCurrentState(Lifecycle.State.CREATED);
 		if(consumeLauncherIntent(getIntent()) && savedInstanceState==null){
 			startupLogoEpoch=StartupLogoView.coldEpoch();
+			homeStartupMetrics=new HomeStartupMetrics();
 			startupUsesPlatform=Build.VERSION.SDK_INT>=31 && startupLogoEpoch>0
 					&& !GlobalUserPreferences.reduceMotion && android.animation.ValueAnimator.areAnimatorsEnabled();
 			if(startupUsesPlatform) getSplashScreen().setOnExitAnimationListener(this::finishPlatformSplash);
@@ -158,7 +210,7 @@ public class MainActivity extends FragmentStackActivity implements LifecycleOwne
 
 		final float minVelocity=ViewConfiguration.get(this).getScaledMinimumFlingVelocity()*2f;
 		final float maxFlingPathLength=V.dp(80);
-		backGestureDetector=new GestureDetector(this, new GestureDetector.SimpleOnGestureListener(){
+		if(Build.VERSION.SDK_INT<33) backGestureDetector=new GestureDetector(this, new GestureDetector.SimpleOnGestureListener(){
 			@Override
 			public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY){
 				if(e1==null || e2==null)
@@ -229,7 +281,6 @@ public class MainActivity extends FragmentStackActivity implements LifecycleOwne
 		if(!startupUsesPlatform) installFallbackLogo(startupLogoEpoch);
 		startupObserver=decor.getViewTreeObserver();
 		startupObserver.addOnPreDrawListener(startupDestination);
-		decor.postDelayed(startupLogoWakeup, Math.max(0,startupLogoEpoch+StartupLogoView.MIN_DURATION_MS-SystemClock.uptimeMillis()));
 	}
 
 	private void installFallbackLogo(long pulseEpoch){
@@ -246,9 +297,7 @@ public class MainActivity extends FragmentStackActivity implements LifecycleOwne
 		View view=top==null ? null : top.getView();
 		boolean ready=!AppSecurity.isLocked() && view!=null && view.isShown() && view.getWidth()>0 && view.getHeight()>0
 				&& view.getAlpha()>0f && (!(top instanceof HomeFragment home) || home.hasStartupContentFrame());
-		boolean ordinaryHome=!startupInterruptedByLock && top instanceof HomeFragment
-				&& ContentAccessCoordinator.allowsContent(AccountSessionManager.getInstance().getLastActiveAccountID());
-		if(StartupLogoView.mayReveal(SystemClock.uptimeMillis(), startupLogoEpoch, ready, ordinaryHome)){
+		if(ready){
 			removeStartupLogo();
 			onFirstDestinationDraw();
 			if(BuildConfig.DEBUG) Log.d(TAG, "Startup destination ready");
@@ -292,8 +341,68 @@ public class MainActivity extends FragmentStackActivity implements LifecycleOwne
 	private void onFirstDestinationDraw(){
 		if(startupReady) return;
 		startupReady=true;
+		observeUsableStartupFrame();
 		if(getApplication() instanceof MastodonApp app) app.scheduleDeferredStartupWork(true);
 		getWindow().getDecorView().postOnAnimation(deferredLaunchWork);
+	}
+
+	/** Loading and rendering are deliberately separate: network completion need not draw a frame. */
+	public void markHomeLoad(HomeTimelineFragment timeline, Phase phase){
+		if(homeStartupMetrics!=null && getTopmostFragment() instanceof HomeFragment home && home.startupTimeline()==timeline)
+			homeStartupMetrics.mark(phase);
+	}
+
+	public boolean isHomeShellExposed(){ return startupReady && startupLogo==null; }
+
+	private void observeUsableStartupFrame(){
+		if(homeStartupMetrics==null || usableFrameObserver!=null) return;
+		usableFrameObserver=getWindow().getDecorView().getViewTreeObserver();
+		usableFrameObserver.addOnPreDrawListener(usableFrameCheck);
+	}
+
+	private void stopObservingUsableStartupFrame(){
+		usableFrameGeneration++;
+		usableFrameQueued=false;
+		if(usableFrameObserver!=null && usableFrameObserver.isAlive()) usableFrameObserver.removeOnPreDrawListener(usableFrameCheck);
+		usableFrameObserver=null;
+	}
+
+	private boolean checkUsableStartupFrame(){
+		if(!isHomeShellExposed() || usableFrameQueued || AppSecurity.isLocked() || isFinishing() || !hasWindowFocus()) return true;
+		HomeStartupMetrics metrics=homeStartupMetrics;
+		Fragment destination=getTopmostFragment();
+		View root=destination==null ? null : destination.getView();
+		if(metrics==null || root==null || !root.isShown() || root.getWidth()==0 || root.getHeight()==0) return true;
+		metrics.mark(Phase.SHELL);
+		HomeTimelineFragment timeline=destination instanceof HomeFragment home ? home.startupTimeline() : null;
+		if(destination instanceof HomeFragment home && !home.hasStartupContentFrame()) return true;
+		Phase phase=timeline==null ? Phase.OTHER_FRAME : timeline.usableStartupFrame();
+		if(phase==null) return true;
+		if(metrics.hasMarked(phase)){
+			if(timeline!=null && !timeline.hasStartupHeadPending()) finishStartupMetrics();
+			return true;
+		}
+		usableFrameQueued=true;
+		long generation=usableFrameGeneration;
+		Runnable presented=()->{
+			if(generation!=usableFrameGeneration) return;
+			usableFrameQueued=false;
+			if(homeStartupMetrics!=metrics || AppSecurity.isLocked() || isDestroyed() || !hasWindowFocus()
+					|| getTopmostFragment()!=destination || destination.getView()!=root || !root.isShown()) return;
+			if(timeline!=null && (!(destination instanceof HomeFragment home) || home.startupTimeline()!=timeline
+					|| timeline.usableStartupFrame()!=phase)) return;
+			if(metrics.acceptUsableFrame(phase)) reportFullyDrawn();
+			// A cached frame can legitimately precede the first authoritative result.
+			if(phase!=Phase.CACHE_FRAME || !timeline.hasStartupHeadPending()) finishStartupMetrics();
+		};
+		if(Build.VERSION.SDK_INT>=29 && root.isHardwareAccelerated()) root.getViewTreeObserver().registerFrameCommitCallback(presented);
+		else root.postOnAnimation(presented);
+		return true;
+	}
+
+	private void finishStartupMetrics(){
+		homeStartupMetrics=null;
+		stopObservingUsableStartupFrame();
 	}
 
 	private void runDeferredLaunchWork(){
@@ -779,6 +888,7 @@ public class MainActivity extends FragmentStackActivity implements LifecycleOwne
 	protected void onResume(){
 		super.onResume();
 		lifecycleRegistry.setCurrentState(Lifecycle.State.RESUMED);
+		if(startupReady) observeUsableStartupFrame();
 		org.joinmastodon.android.api.session.NBWEndpointsRepository.getInstance().enterForeground(this);
 		AccountSession nbwSession=AccountSessionManager.getInstance().getLastActiveAccount();
 		if(nbwSession!=null) nbwSession.getNBWForumOptionsRepository().activate();
@@ -795,6 +905,7 @@ public class MainActivity extends FragmentStackActivity implements LifecycleOwne
 	@Override
 	protected void onPause(){
 		super.onPause();
+		stopObservingUsableStartupFrame();
 		lifecycleRegistry.setCurrentState(Lifecycle.State.STARTED);
 		org.joinmastodon.android.api.session.NBWEndpointsRepository.getInstance().leaveForeground(this);
 		if(chatWsClient!=null) chatWsClient.disconnect();
@@ -803,6 +914,8 @@ public class MainActivity extends FragmentStackActivity implements LifecycleOwne
 	@Override
 	protected void onDestroy(){
 		getWindow().getDecorView().removeCallbacks(deferredLaunchWork);
+		stopObservingUsableStartupFrame();
+		homeStartupMetrics=null;
 		removeStartupLogo();
 		super.onDestroy();
 		lifecycleRegistry.setCurrentState(Lifecycle.State.DESTROYED);

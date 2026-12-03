@@ -422,6 +422,11 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 		}
 	}
 
+	public HomeTimelineFragment startupTimeline(){
+		return currentTab==R.id.tab_home && homeTabFragment!=null && homeTabFragment.getView()!=null
+				&& homeTabFragment.getCurrentFragment() instanceof HomeTimelineFragment timeline ? timeline : null;
+	}
+
 	/** Local readiness only: the active pane and navigation have a measured frame. */
 	public boolean hasStartupContentFrame(){
 		Fragment selected=fragmentForTab(currentTab);
@@ -895,6 +900,7 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 			liquidToolbarMenuOpen=open;
 			updateCaptureHeights();
 		});
+		liquidToolbarController.setBackStateListener(this::homeBackStateChanged);
 		liquidToolbarController.setContentTouchTarget(fragmentContainer);
 		toolbarHost.addView(liquidToolbarController.getView(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 		homeTabFragment.setLiquidToolbarController(liquidToolbarController);
@@ -947,6 +953,7 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 		}else{
 			clearNavigationMapSource();
 		}
+		homeBackStateChanged();
 	}
 
 	private void clearNavigationMapSource(){
@@ -992,6 +999,23 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 		fragmentContainer.setCaptureHeights(topHeight, liquid && liquidCaptureStarted ? bottomHeight : 0);
 		if(homeTabFragment!=null)
 			homeTabFragment.setLiquidNavBottomInset(liquid ? bottomHeight : 0);
+	}
+
+	private final Runnable mapBackAction=()->{ if(friendMapFragment!=null) friendMapFragment.onBackPressed(); };
+	private final Runnable liquidBackAction=()->{ if(liquidToolbarController!=null) liquidToolbarController.onBackPressed(); };
+
+	public Runnable getHomeBackAction(){
+		if(!parentActive) return null;
+		if(currentTab==R.id.tab_map && friendMapFragment!=null && friendMapFragment.hasBackAction()) return mapBackAction;
+		if(currentTab==R.id.tab_home && liquidToolbarController!=null && liquidToolbarController.hasBackAction()) return liquidBackAction;
+		return null;
+	}
+
+	/** Never capture a hidden map/payment/tab surface for predictive Back. */
+	public boolean canPreviewBackDestination(){ return startupTimeline()!=null; }
+
+	private void homeBackStateChanged(){
+		if(getActivity() instanceof org.joinmastodon.android.ui.navigation.StackBackActivity host) host.refreshBackCallbacks();
 	}
 
 	public boolean onBackPressed(){
