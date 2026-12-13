@@ -4,6 +4,7 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
+import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.database.Cursor;
@@ -43,6 +44,7 @@ import org.joinmastodon.android.fragments.ComposeFragment;
 import org.joinmastodon.android.fragments.ComposeImageDescriptionFragment;
 import org.joinmastodon.android.model.Attachment;
 import org.joinmastodon.android.model.Instance;
+import org.joinmastodon.android.nsfw.NsfwDetector;
 import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.drawables.EmptyDrawable;
 import org.joinmastodon.android.ui.utils.UiUtils;
@@ -78,6 +80,8 @@ public class ComposeMediaViewController{
 	
 	private ReorderableLinearLayout attachmentsView;
 	private HorizontalScrollView attachmentsScroller;
+	private boolean resumeQueueAfterImageCheck;
+	private boolean disposed;
 	
 	private ArrayList<DraftMediaAttachment> attachments=new ArrayList<>();
 	private boolean attachmentsErrorShowing;
@@ -109,6 +113,11 @@ public class ComposeMediaViewController{
 			}
 			updateMediaAttachmentsLayout();
 		}
+		if(resumeQueueAfterImageCheck){
+			resumeQueueAfterImageCheck=false;
+			if(!areThereAnyUploadingAttachments())
+				uploadNextQueuedAttachment();
+		}
 	}
 
 	public void onViewCreated(Bundle savedInstanceState){
@@ -128,17 +137,24 @@ public class ComposeMediaViewController{
 	}
 
 	public boolean addMediaAttachment(Uri uri, String description){
+		Activity activity=fragment.getActivity();
+		if(disposed || activity==null || uri==null)
+			return false;
 		if(getMediaAttachmentsCount()==MAX_ATTACHMENTS){
 			showMediaAttachmentError(fragment.getResources().getQuantityString(R.plurals.cant_add_more_than_x_attachments, MAX_ATTACHMENTS, MAX_ATTACHMENTS));
 			return false;
 		}
-		String type=fragment.getActivity().getContentResolver().getType(uri);
+		String type=activity.getContentResolver().getType(uri);
 		int size;
 		try(Cursor cursor=MastodonApp.context.getContentResolver().query(uri, new String[]{OpenableColumns.SIZE}, null, null, null)){
 			cursor.moveToFirst();
 			size=cursor.getInt(0);
 		}catch(Exception x){
 			Log.w("ComposeFragment", x);
+			return false;
+		}
+		if(type==null){
+			showMediaAttachmentError(fragment.getString(R.string.media_attachment_unsupported_type, UiUtils.getFileName(uri)));
 			return false;
 		}
 		Instance instance=fragment.instance;
@@ -169,70 +185,63 @@ public class ComposeMediaViewController{
 		attachmentsScroller.setVisibility(View.VISIBLE);
 		updateMediaAttachmentsLayout();
 
-		// NSFW 本地检测：对 image/* 类型异步检测
-		if(type != null && type.startsWith("image/")){
-			final DraftMediaAttachment d=draft;
-			// 显示检测中状态
-			fragment.getActivity().runOnUiThread(() -> {
-				if(d.nsfwBadge!=null){
-					d.nsfwBadge.setText(fragment.getString(R.string.general_nsfw_checking));
-					d.nsfwBadge.setBackgroundColor(0xFF888888);
-					d.nsfwBadge.setVisibility(View.VISIBLE);
-				}
-			});
-			org.joinmastodon.android.nsfw.NsfwDetector.checkImage(
-				fragment.getActivity(), uri,
-				(nsfwScore, blocked) -> {
-					d.nsfwScore=nsfwScore;
-					d.nsfwDetected=true;
-					fragment.getActivity().runOnUiThread(() -> {
-						if(d.nsfwBadge!=null){
-							if(blocked){
-								// 禁止上传
-								d.nsfwBadge.setText(fragment.getString(R.string.general_nsfw_blocked));
-								d.nsfwBadge.setBackgroundColor(0xFFD32F2F);
-								d.nsfwBadge.setVisibility(View.VISIBLE);
-								Toast.makeText(fragment.getActivity(),
-									fragment.getString(R.string.general_nsfw_blocked_message, String.format("%.2f", nsfwScore)),
-									Toast.LENGTH_LONG).show();
-								attachments.remove(d);
-								int idx=attachments.indexOf(d);
-								if(idx<0) idx=attachments.size();
-								if(idx>=0 && idx<attachmentsView.getChildCount())
-									attachmentsView.removeViewAt(idx);
-								updateMediaAttachmentsLayout();
-								fragment.updatePublishButtonState();
-							}else if(org.joinmastodon.android.nsfw.NsfwDetector.isNsfw(nsfwScore)){
-								// 标记为疑似敏感
-								d.nsfwBadge.setText(fragment.getString(R.string.general_sensitive_suspected));
-								d.nsfwBadge.setBackgroundColor(0xFFFF6B35);
-								d.nsfwBadge.setVisibility(View.VISIBLE);
-								if(d.nsfwScoreView!=null){
-									d.nsfwScoreView.setText(String.format("%.2f", nsfwScore));
-									d.nsfwScoreView.setVisibility(View.VISIBLE);
-								}
-							}else{
-								// 安全 — 隐藏 badge
-								d.nsfwBadge.setVisibility(View.GONE);
-								if(d.nsfwScoreView!=null){
-									d.nsfwScoreView.setText(String.format("%.2f", nsfwScore));
-									d.nsfwScoreView.setVisibility(View.VISIBLE);
-								}
-							}
-						}
-						// NSFW 检测完成后（非 blocked），触发上传
-						if(!blocked && !areThereAnyUploadingAttachments()){
-							uploadNextQueuedAttachment();
-						}
-					});
-				}
-			);
-		}
-//		draft.setOverlayVisible(true, false);
+		if(draft.isImage())
+			NsfwDetector.checkImage(activity.getApplicationContext(), uri,
+					(score, blocked)->onImageCheckResult(draft, score, blocked));
 
 		fragment.updatePublishButtonState();
 		fragment.updateMediaPollStates();
 		return true;
+	}
+
+	private void onImageCheckResult(DraftMediaAttachment draft, float score, boolean blocked){
+		// The detector already posts its result to the main thread. The original view may be gone.
+		if(disposed || !attachments.contains(draft))
+			return;
+		Activity activity=fragment.getActivity();
+		boolean hasView=activity!=null && fragment.getView()!=null;
+		if(blocked){
+			if(hasView){
+				Toast.makeText(activity,
+						fragment.getString(R.string.general_nsfw_blocked_message, String.format("%.2f", score)),
+						Toast.LENGTH_LONG).show();
+			}
+			removeMediaAttachment(draft, hasView);
+			return;
+		}
+		draft.nsfwScore=score;
+		draft.nsfwDetected=true;
+		if(!hasView){
+			resumeQueueAfterImageCheck=true;
+			return;
+		}
+		updateImageCheckBadge(draft);
+		if(!areThereAnyUploadingAttachments())
+			uploadNextQueuedAttachment();
+	}
+
+	private void updateImageCheckBadge(DraftMediaAttachment draft){
+		if(draft.nsfwBadge==null || !draft.isImage())
+			return;
+		if(!draft.nsfwDetected){
+			if(draft.state==AttachmentUploadState.QUEUED){
+				draft.nsfwBadge.setText(R.string.general_nsfw_checking);
+				draft.nsfwBadge.setBackgroundColor(0xFF888888);
+				draft.nsfwBadge.setVisibility(View.VISIBLE);
+			}
+			return;
+		}
+		if(NsfwDetector.isNsfw(draft.nsfwScore)){
+			draft.nsfwBadge.setText(R.string.general_sensitive_suspected);
+			draft.nsfwBadge.setBackgroundColor(0xFFFF6B35);
+			draft.nsfwBadge.setVisibility(View.VISIBLE);
+		}else{
+			draft.nsfwBadge.setVisibility(View.GONE);
+		}
+		if(draft.nsfwScoreView!=null){
+			draft.nsfwScoreView.setText(String.format("%.2f", draft.nsfwScore));
+			draft.nsfwScoreView.setVisibility(View.VISIBLE);
+		}
 	}
 
 	private void updateMediaAttachmentsLayout(){
@@ -268,7 +277,7 @@ public class ComposeMediaViewController{
 			if(draft.serverAttachment.previewUrl!=null)
 				ViewImageLoader.load(img, draft.serverAttachment.blurhashPlaceholder, new UrlImageLoaderRequest(draft.serverAttachment.previewUrl, V.dp(250), V.dp(250)));
 		}else{
-			if(draft.mimeType.startsWith("image/")){
+			if(draft.isImage()){
 				ViewImageLoader.load(img, null, new UrlImageLoaderRequest(draft.uri, V.dp(250), V.dp(250)));
 			}else if(draft.mimeType.startsWith("video/")){
 				loadVideoThumbIntoView(img, draft.uri);
@@ -285,6 +294,7 @@ public class ComposeMediaViewController{
 		draft.dragLayer=thumb.findViewById(R.id.drag_layer);
 		draft.nsfwBadge=thumb.findViewById(R.id.nsfw_badge);
 		draft.nsfwScoreView=thumb.findViewById(R.id.nsfw_score);
+		updateImageCheckBadge(draft);
 
 		draft.removeButton.setTag(draft);
 		draft.removeButton.setOnClickListener(this::onRemoveMediaAttachmentClick);
@@ -371,10 +381,9 @@ public class ComposeMediaViewController{
 		attachment.state=AttachmentUploadState.UPLOADING;
 		attachment.progressBar.setVisibility(View.VISIBLE);
 		int maxSize=0;
-		String contentType=fragment.getActivity().getContentResolver().getType(attachment.uri);
-		if(contentType!=null && contentType.startsWith("image/")){
+		if(attachment.isImage()){
 			Instance instance=fragment.instance;
-			if(instance.configuration!=null && instance.configuration.mediaAttachments!=null && instance.configuration.mediaAttachments.imageMatrixLimit>0){
+			if(instance!=null && instance.configuration!=null && instance.configuration.mediaAttachments!=null && instance.configuration.mediaAttachments.imageMatrixLimit>0){
 				maxSize=instance.configuration.mediaAttachments.imageMatrixLimit;
 			}else{
 				maxSize=2_073_600;
@@ -384,7 +393,7 @@ public class ComposeMediaViewController{
 		attachment.speedTracker.reset();
 		attachment.speedTracker.addSample(0);
 		attachment.uploadRequest=(UploadAttachment) new UploadAttachment(attachment.uri, maxSize, attachment.description)
-				.setNsfw(attachment.nsfwDetected && org.joinmastodon.android.nsfw.NsfwDetector.isNsfw(attachment.nsfwScore))
+				.setNsfw(attachment.nsfwDetected && NsfwDetector.isNsfw(attachment.nsfwScore))
 				.setUseImgbedFallback(attachment.useImgbedFallback)
 				.setProgressListener(new ProgressListener(){
 					@Override
@@ -453,12 +462,17 @@ public class ComposeMediaViewController{
 	}
 
 	private void onRemoveMediaAttachmentClick(View v){
-		DraftMediaAttachment att=(DraftMediaAttachment) v.getTag();
+		if(removeMediaAttachment((DraftMediaAttachment) v.getTag(), true) && !areThereAnyUploadingAttachments())
+			uploadNextQueuedAttachment();
+	}
+
+	private boolean removeMediaAttachment(DraftMediaAttachment att, boolean hasView){
+		if(!attachments.remove(att))
+			return false;
 		if(att.isUploadingOrProcessing())
 			att.cancelUpload();
-		attachments.remove(att);
-		if(!areThereAnyUploadingAttachments())
-			uploadNextQueuedAttachment();
+		if(!hasView)
+			return true;
 		if(!attachments.isEmpty())
 			UiUtils.beginLayoutTransition(attachmentsScroller);
 		attachmentsView.removeView(att.view);
@@ -469,6 +483,7 @@ public class ComposeMediaViewController{
 		}
 		fragment.updatePublishButtonState();
 		fragment.updateMediaPollStates();
+		return true;
 	}
 
 	private void onRetryOrCancelMediaUploadClick(View v){
@@ -569,8 +584,11 @@ public class ComposeMediaViewController{
 	}
 
 	private void uploadNextQueuedAttachment(){
+		if(disposed || fragment.getActivity()==null)
+			return;
 		for(DraftMediaAttachment att:attachments){
-			if(att.state==AttachmentUploadState.QUEUED){
+			// Another attachment's completion or removal cannot clear this image for upload.
+			if(att.state==AttachmentUploadState.QUEUED && (!att.isImage() || att.nsfwDetected)){
 				uploadMediaAttachment(att);
 				return;
 			}
@@ -608,6 +626,8 @@ public class ComposeMediaViewController{
 	}
 	
 	public void cancelAllUploads(){
+		// Called from the fragment's onDestroy, not when a retained view is recreated.
+		disposed=true;
 		for(DraftMediaAttachment att:attachments){
 			if(att.isUploadingOrProcessing())
 				att.cancelUpload();
@@ -657,7 +677,7 @@ public class ComposeMediaViewController{
 
 	public boolean hasNsfwAttachments(){
 		for(DraftMediaAttachment att:attachments){
-			if(att.nsfwDetected && org.joinmastodon.android.nsfw.NsfwDetector.isNsfw(att.nsfwScore))
+			if(att.nsfwDetected && NsfwDetector.isNsfw(att.nsfwScore))
 				return true;
 		}
 		return false;
@@ -739,6 +759,10 @@ public class ComposeMediaViewController{
 		private transient boolean errorColors;
 		private transient Animator errorTransitionAnimator;
 		public transient View dragLayer;
+
+		boolean isImage(){
+			return mimeType!=null && mimeType.startsWith("image/");
+		}
 
 		public void cancelUpload(){
 			switch(state){
