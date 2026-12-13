@@ -65,13 +65,15 @@ import okhttp3.Call;
 
 /** A QQ invite is fetched only for the active account and never used as a first-party request target. */
 public class QQGroupDetailFragment extends Fragment{
+	private static final long WEB_PAGE_TIMEOUT_MS=20_000;
 	private final Handler ui=new Handler(Looper.getMainLooper());
+	private Runnable pageTimeout;
 	private String account, groupID, headerScript;
 	private volatile String loadedInvite;
 	private AccountSession session;
 	private ContentAccessCoordinator.Owner owner;
 	private FrameLayout webContainer;
-	private WebView webView;
+	private volatile WebView webView;
 	private ProgressBar progress;
 	private View errorPanel;
 	private ImageView errorIcon;
@@ -156,6 +158,11 @@ public class QQGroupDetailFragment extends Fragment{
 		progress.setVisibility(View.VISIBLE);
 		detailRequest=QQGroupRequest.detail(groupID);
 		detailRequest.bindNBWSession(session);
+		detailRequest.setNBWCancellationCleanup(()->{
+			if(!accepts(token)) return;
+			detailRequest=null;
+			showError(R.string.qq_group_detail_unavailable, true);
+		});
 		detailRequest.setCallback(new Callback<>(){
 			@Override public void onSuccess(QQGroupRequest.Group group){
 				if(!accepts(token)) return;
@@ -181,7 +188,7 @@ public class QQGroupDetailFragment extends Fragment{
 		metadataExecutor.execute(()->{
 			QQGroupSource.Page page=null;
 			try{ page=QQGroupSource.readPage(group.share_url, read::register); }
-			catch(IOException ignored){}
+			catch(IOException | RuntimeException ignored){}
 			QQGroupSource.Page result=page;
 			ui.post(()->{
 				if(!accepts(token)) return;
@@ -215,18 +222,20 @@ public class QQGroupDetailFragment extends Fragment{
 			@Override public void onSuccess(QQGroupRequest.Group updated){
 				if(!accepts(token)) return;
 				refreshRequest=null;
-				if(updated.link_revision!=group.link_revision || !group.share_url.equals(updated.share_url)){
-					if(!retried) loadDetail(true);
-					else showError(R.string.qq_group_detail_unavailable, true);
-				}
+				if(updated.link_revision!=group.link_revision || !group.share_url.equals(updated.share_url)) inviteChanged(retried);
 			}
 			@Override public void onError(ErrorResponse error){
 				if(!accepts(token)) return;
 				refreshRequest=null;
 				if(QQGroupRequest.isRemoved(error)){ showRemoved(); return; }
-				if(error instanceof MastodonErrorResponse http && http.httpStatus==409 && !retried) loadDetail(true);
+				if(error instanceof MastodonErrorResponse http && http.httpStatus==409) inviteChanged(retried);
 			}
 		}).exec(account);
+	}
+
+	private void inviteChanged(boolean retried){
+		if(!retried) loadDetail(true);
+		else showError(R.string.qq_group_detail_unavailable, true);
 	}
 
 	@android.annotation.SuppressLint("SetJavaScriptEnabled")
@@ -235,9 +244,18 @@ public class QQGroupDetailFragment extends Fragment{
 			showError(R.string.qq_group_detail_unavailable, true);
 			return;
 		}
+		try{
+			startWebPage(url,verifiedNumber);
+		}catch(RuntimeException unavailable){
+			showError(R.string.qq_group_detail_unavailable, true);
+		}
+	}
+
+	@android.annotation.SuppressLint("SetJavaScriptEnabled")
+	private void startWebPage(String url, @Nullable String verifiedNumber){
+		WebView view=new WebView(webContainer.getContext());
 		loadedInvite=url;
 		joinUri=QQGroupSource.qqJoinUriForShare(url,verifiedNumber);
-		WebView view=new WebView(webContainer.getContext());
 		webView=view;
 		view.setBackgroundColor(UiUtils.getThemeColor(view.getContext(),R.attr.colorM3Background));
 		view.setSaveEnabled(false);
@@ -261,11 +279,17 @@ public class QQGroupDetailFragment extends Fragment{
 			@Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback){ callback.invoke(origin,false,false); }
 			@Override public boolean onShowFileChooser(WebView web, android.webkit.ValueCallback<Uri[]> callback, FileChooserParams params){ callback.onReceiveValue(null); return true; }
 		});
-		view.setDownloadListener((u,a,d,t,s)->{});
+		view.setDownloadListener((u,a,d,t,s)->{
+			if(view==webView && (pageTimeout!=null || isExpectedPage(u))) showError(R.string.qq_group_detail_unavailable,true);
+		});
 		String script=headerScript(view);
 		if(script!=null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
 			WebViewCompat.addDocumentStartJavaScript(view,script,Set.of("https://qun.qq.com"));
 		webContainer.addView(view,new FrameLayout.LayoutParams(-1,-1));
+		pageTimeout=()->{
+			if(view==webView) showError(R.string.qq_group_detail_unavailable,true);
+		};
+		ui.postDelayed(pageTimeout,WEB_PAGE_TIMEOUT_MS);
 		view.loadUrl(url,Map.of("Cache-Control","no-cache, no-store"));
 	}
 
@@ -278,6 +302,12 @@ public class QQGroupDetailFragment extends Fragment{
 		catch(SecurityException refused){ Toast.makeText(getActivity(),R.string.qq_group_detail_qq_failed,Toast.LENGTH_SHORT).show(); }
 	}
 
+	static boolean allowsWebRequest(String invite,Uri uri,String method,boolean mainFrame){
+		if(invite==null || uri==null) return false;
+		if(mainFrame) return "GET".equals(method) && invite.equals(uri.toString());
+		return ("GET".equals(method) || "HEAD".equals(method)) && allowedResource(uri);
+	}
+
 	private static boolean allowedResource(Uri uri){
 		if(!"https".equals(uri.getScheme()) || uri.getUserInfo()!=null || uri.getPort()!=-1) return false;
 		String host=uri.getHost();
@@ -285,7 +315,15 @@ public class QQGroupDetailFragment extends Fragment{
 				|| host.endsWith(".qlogo.cn") || host.endsWith(".gtimg.cn") || host.equals("qq-web.cdn-go.cn") || host.equals("tam.cdn-go.cn"));
 	}
 
-	private boolean isExpectedPage(String url){ return loadedInvite!=null && loadedInvite.equals(url); }
+	private boolean isExpectedPage(String url){
+		String invite=loadedInvite;
+		return invite!=null && invite.equals(url);
+	}
+
+	private void clearPageTimeout(){
+		if(pageTimeout!=null) ui.removeCallbacks(pageTimeout);
+		pageTimeout=null;
+	}
 
 	private String headerScript(WebView view){
 		if(headerScript==null){
@@ -312,6 +350,7 @@ public class QQGroupDetailFragment extends Fragment{
 	}
 
 	private void destroyWebContent(){
+		clearPageTimeout();
 		loadedInvite=null;
 		joinUri=null;
 		if(openQQ!=null) openQQ.setVisibility(View.GONE);
@@ -356,10 +395,11 @@ public class QQGroupDetailFragment extends Fragment{
 
 	private final class Client extends WebViewClient{
 		@Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){
-			return view!=webView || !currentSession() || !request.isForMainFrame() || !isExpectedPage(request.getUrl().toString());
+			return view!=webView || !currentSession() || !request.isForMainFrame()
+					|| !"GET".equals(request.getMethod()) || !isExpectedPage(request.getUrl().toString());
 		}
 		@Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){
-			if(request.isForMainFrame() ? isExpectedPage(request.getUrl().toString()) : allowedResource(request.getUrl())) return null;
+			if(view==webView && allowsWebRequest(loadedInvite,request.getUrl(),request.getMethod(),request.isForMainFrame())) return null;
 			return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Map.of("Cache-Control","no-store"),new ByteArrayInputStream(new byte[0]));
 		}
 		@Override public void onPageStarted(WebView view,String url,Bitmap favicon){
@@ -370,6 +410,7 @@ public class QQGroupDetailFragment extends Fragment{
 			if(!currentSession()){ finish(); return; }
 			String script=headerScript(view);
 			if(script!=null) view.evaluateJavascript(script,null);
+			clearPageTimeout();
 			progress.setVisibility(View.GONE);
 			openQQ.setVisibility(joinUri==null ? View.GONE : View.VISIBLE);
 		}
@@ -381,7 +422,7 @@ public class QQGroupDetailFragment extends Fragment{
 		}
 		@Override public void onReceivedSslError(WebView view,SslErrorHandler handler,android.net.http.SslError error){
 			handler.cancel();
-			if(view==webView) showError(R.string.qq_group_detail_unavailable,true);
+			if(view==webView && isExpectedPage(error.getUrl())) showError(R.string.qq_group_detail_unavailable,true);
 		}
 		@Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail){
 			if(view==webView) showError(R.string.qq_group_detail_unavailable,true);

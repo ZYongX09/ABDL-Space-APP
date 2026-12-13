@@ -118,6 +118,7 @@ public final class QQGroupSource{
 					url=target;
 					continue;
 				}
+				if(response.code()==429 || response.code()>=500) throw failed();
 				if(!url.startsWith("https://qun.qq.com/") || !response.isSuccessful() || !isHtml(response.body())) return new Page(url,unavailable(State.UNAVAILABLE));
 				return new Page(url,parseHtml(new String(readBytes(response.body(),MAX_HTML),StandardCharsets.UTF_8)));
 			}catch(IOException ignored){ throw failed(); }
