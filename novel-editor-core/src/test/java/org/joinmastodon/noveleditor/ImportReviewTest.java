@@ -23,6 +23,17 @@ public class ImportReviewTest{
 		assertThrows(IllegalArgumentException.class,()->review.split(0,1,"前","后"));
 		review.merge(List.of(1,2));assertEquals(3,review.chapters().size());
 	}
+	@Test public void mergeSortsASelectionWithoutMutatingIt(){
+		var review=new ImportReview(List.of(chapter(0,"a"),chapter(1,"b"),chapter(2,"c")));
+		var selected=new java.util.ArrayList<>(List.of(2,1));
+		review.merge(selected);
+		assertEquals(List.of(2,1),selected);
+		assertEquals(2,review.chapters().size());
+		var merged=review.chapters().get(1);
+		assertEquals("章1",merged.title());
+		assertEquals("b\n\nc",merged.content());
+		assertEquals("paragraph:1",merged.sourceAnchor());
+	}
 	@Test public void longParagraphBoundariesIgnoreBlankLeadingAndTrailingText(){
 		String body="\n \n正文\n\n下一段\n \n";
 		for(int offset:ImportReview.paragraphBoundaries(body)){assertFalse(body.substring(0,offset).isBlank());assertFalse(body.substring(offset).isBlank());}

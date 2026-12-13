@@ -13,7 +13,10 @@ public final class ImportReview{
 	public void move(int from,int to){if(from<0||to<0||from>=chapters.size()||to>=chapters.size())throw new IllegalArgumentException("Invalid position");if(from!=to)chapters.add(to,chapters.remove(from));}
 	public void rename(int index,String title){ImportModels.Chapter c=chapters.get(index);chapters.set(index,new ImportModels.Chapter(index,EditorText.bounded(title,EditorLimits.CHAPTER_TITLE,"Title"),c.content(),c.sourceAnchor()));}
 	public void merge(List<Integer> selected){
-		if(selected.size()<2)throw new IllegalArgumentException("Select adjacent chapters");List<Integer> sorted=selected.stream().sorted().toList();for(int i=1;i<sorted.size();i++)if(sorted.get(i)!=sorted.get(i-1)+1)throw new IllegalArgumentException("Select adjacent chapters");
+		if(selected.size()<2)throw new IllegalArgumentException("Select adjacent chapters");
+		List<Integer> sorted=new ArrayList<>(selected);
+		sorted.sort(null);
+		for(int i=1;i<sorted.size();i++)if(sorted.get(i)!=sorted.get(i-1)+1)throw new IllegalArgumentException("Select adjacent chapters");
 		int first=sorted.get(0),last=sorted.get(sorted.size()-1);StringBuilder body=new StringBuilder();for(int i=first;i<=last;i++){if(i>first)body.append("\n\n");body.append(chapters.get(i).content());}if(body.length()>EditorLimits.CHAPTER_CONTENT)throw new IllegalArgumentException("Merged chapter exceeds editor limit");ImportModels.Chapter c=chapters.get(first);chapters.subList(first,last+1).clear();chapters.add(first,new ImportModels.Chapter(first,c.title(),body.toString(),c.sourceAnchor()));
 	}
 	/** Offsets are after newline runs, so split+concatenation preserves every original character. */
