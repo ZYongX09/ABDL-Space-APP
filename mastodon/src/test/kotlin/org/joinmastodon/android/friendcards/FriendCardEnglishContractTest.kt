@@ -78,8 +78,8 @@ class FriendCardEnglishContractTest {
         data class Expected(val locale: Context, val title: String, val label: String, val limit: String,
             val duplicate: String, val paused: String, val recommended: String)
         for ((locale, title, label, limit, duplicate, paused, recommended) in listOf(
-            Expected(zh, "请填写宣言", "性别", "性别 最多 24 字", "已经添加过了", "已暂停", "推荐"),
-            Expected(en, "Enter an introduction", "Gender", "Gender must be at most 24 characters", "Already added", "Paused", "Recommended"),
+            Expected(zh, "请填写扩列卡标题", "性别", "性别 最多 24 字", "已经添加过了", "已暂停", "推荐"),
+            Expected(en, "Enter a friend card title", "Gender", "Gender must be at most 24 characters", "Already added", "Paused", "Recommended"),
         )) {
             MastodonApp.context = locale
             assertEquals(title, FriendCardRules.validate(FriendCardInput()))

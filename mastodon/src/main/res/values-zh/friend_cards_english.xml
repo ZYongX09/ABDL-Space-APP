@@ -41,7 +41,7 @@
     <string name="fc_save_update_post">"保存并更新原帖"</string>
     <string name="fc_sending_operation">"正在发送已持久保存的操作…"</string>
     <string name="fc_optional_privacy_hint">"选填资料可留空，默认公开，可逐项设为仅自己。"</string>
-    <string name="fc_your_statement">"你的宣言"</string>
+    <string name="fc_your_statement">"扩列卡标题"</string>
     <string name="fc_cover_ratios">"帖子横幅 2.2:1 / 详情封面 3:2 使用同一完整图片与焦点"</string>
     <string name="fc_cover_left">"左移"</string>
     <string name="fc_cover_right">"右移"</string>
@@ -52,8 +52,8 @@
     <string name="fc_upload_cover">"上传扩列封面"</string>
     <string name="fc_cover_choose_limit">"选择图片 · 最大 10 MiB"</string>
     <string name="fc_cover_uploading">"压缩并上传封面中…"</string>
-    <string name="fc_statement_required_label">"宣言（必填）"</string>
-    <string name="fc_statement_hint">"用一句话介绍你"</string>
+    <string name="fc_statement_required_label">"扩列卡标题（必填）"</string>
+    <string name="fc_statement_hint">"填写简短的扩列卡标题"</string>
     <string name="fc_about_optional">"关于我 · 可选资料"</string>
     <string name="fc_field_visibility_hint">"直接填写右侧内容；点按可见性图标切换公开范围。"</string>
     <string name="fc_age_hint">"自愿填写展示文本，不是准入条件"</string>
@@ -231,7 +231,7 @@
     <string name="fc_products_no_matches">"没有找到匹配的库内商品"</string>
     <string name="fc_more_products">"加载更多商品"</string>
     <string name="fc_product_selection_help">"完成会一次性替换表单选集；零项表示清空，返回或取消不修改表单。"</string>
-    <string name="fc_title_required">"请填写宣言"</string>
+    <string name="fc_title_required">"请填写扩列卡标题"</string>
     <string name="fc_looking_for_required">"请填写我想找"</string>
     <string name="fc_interests_invalid">"兴趣最多12项，每项1–16字"</string>
     <string name="fc_games_invalid">"游戏最多8项，每项1–30字"</string>
@@ -312,7 +312,7 @@
     <string name="fc_filter_city">"同城"</string>
     <string name="fc_filter_movies">"电影"</string>
     <string name="fc_filter_games">"游戏"</string>
-    <string name="fc_field_title">"宣言"</string>
+    <string name="fc_field_title">"扩列卡标题"</string>
     <string name="fc_field_gender">"性别"</string>
     <string name="fc_field_age">"年龄展示"</string>
     <string name="fc_field_zodiac">"星座"</string>

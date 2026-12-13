@@ -41,7 +41,7 @@
     <string name="fc_save_update_post">"Save and update original post"</string>
     <string name="fc_sending_operation">"Sending the saved operation…"</string>
     <string name="fc_optional_privacy_hint">"Optional details can be left blank. They are public by default; each can be set to private."</string>
-    <string name="fc_your_statement">"Your introduction"</string>
+    <string name="fc_your_statement">"Friend card title"</string>
     <string name="fc_cover_ratios">"The 2.2:1 post banner and 3:2 detail cover use the same full image and focus point."</string>
     <string name="fc_cover_left">"Move left"</string>
     <string name="fc_cover_right">"Move right"</string>
@@ -52,8 +52,8 @@
     <string name="fc_upload_cover">"Upload a card cover"</string>
     <string name="fc_cover_choose_limit">"Choose an image · up to 10 MiB"</string>
     <string name="fc_cover_uploading">"Compressing and uploading cover…"</string>
-    <string name="fc_statement_required_label">"Introduction (required)"</string>
-    <string name="fc_statement_hint">"Introduce yourself in one sentence"</string>
+    <string name="fc_statement_required_label">"Friend card title (required)"</string>
+    <string name="fc_statement_hint">"Enter a short title for your friend card"</string>
     <string name="fc_about_optional">"About me · optional details"</string>
     <string name="fc_field_visibility_hint">"Enter your details beside each label. Tap the visibility icon to change who can see them."</string>
     <string name="fc_age_hint">"Optional display text, not an eligibility requirement"</string>
@@ -231,7 +231,7 @@
     <string name="fc_products_no_matches">"No matching products in the catalog"</string>
     <string name="fc_more_products">"Load more products"</string>
     <string name="fc_product_selection_help">"Done replaces the form’s selection all at once. Selecting no items clears it; going back or canceling leaves it unchanged."</string>
-    <string name="fc_title_required">"Enter an introduction"</string>
+    <string name="fc_title_required">"Enter a friend card title"</string>
     <string name="fc_looking_for_required">"Describe who you would like to meet"</string>
     <string name="fc_interests_invalid">"Add up to 12 interests, each 1–16 characters"</string>
     <string name="fc_games_invalid">"Add up to 8 games, each 1–30 characters"</string>
@@ -312,7 +312,7 @@
     <string name="fc_filter_city">"Same city"</string>
     <string name="fc_filter_movies">"Movies"</string>
     <string name="fc_filter_games">"Games"</string>
-    <string name="fc_field_title">"Introduction"</string>
+    <string name="fc_field_title">"Friend card title"</string>
     <string name="fc_field_gender">"Gender"</string>
     <string name="fc_field_age">"Age display"</string>
     <string name="fc_field_zodiac">"Zodiac sign"</string>
