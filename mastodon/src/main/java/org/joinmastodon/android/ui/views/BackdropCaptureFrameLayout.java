@@ -20,6 +20,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 import org.joinmastodon.android.ui.drawables.BlurhashCrossfadeDrawable;
+import org.joinmastodon.android.ui.glass.hyperos.NativeGlassBackdrop;
 import org.joinmastodon.android.ui.utils.LiquidGlassCompatibility;
 
 import java.util.ArrayList;
@@ -47,6 +48,8 @@ public class BackdropCaptureFrameLayout extends FrameLayout{
 	private Bitmap topCaptureBitmap;
 	private Bitmap bottomCaptureBitmap;
 	private CaptureListener captureListener;
+	private NativeGlassBackdrop hardwareBackdrop;
+	private final java.util.function.Consumer<Canvas> drawChildren=super::dispatchDraw;
 	private boolean capturing;
 	private boolean budgetPaused;
 	private boolean captureFrameScheduled;
@@ -86,7 +89,16 @@ public class BackdropCaptureFrameLayout extends FrameLayout{
 		invalidate();
 	}
 
+	public void setHardwareBackdrop(NativeGlassBackdrop backdrop){
+		if(hardwareBackdrop==backdrop) return;
+		if(hardwareBackdrop!=null) hardwareBackdrop.clear();
+		hardwareBackdrop=backdrop;
+		if(backdrop!=null) stopCapture();
+		invalidate();
+	}
+
 	public void setCaptureListener(CaptureListener captureListener){
+		if(captureListener!=null) setHardwareBackdrop(null);
 		cancelCaptureFrame();
 		captureGeneration++;
 		this.captureListener=captureListener;
@@ -101,7 +113,8 @@ public class BackdropCaptureFrameLayout extends FrameLayout{
 	@Override
 	public void onDescendantInvalidated(View child, View target){
 		super.onDescendantInvalidated(child, target);
-		scheduleCaptureFrame();
+		if(hardwareBackdrop!=null) hardwareBackdrop.onDescendantInvalidated();
+		else scheduleCaptureFrame();
 	}
 
 	private void scheduleCaptureFrame(){
@@ -172,6 +185,8 @@ public class BackdropCaptureFrameLayout extends FrameLayout{
 	@Override
 	protected void dispatchDraw(Canvas canvas){
 		cancelCaptureFrame();
+		// The HyperOS branch records the native children once for both screen and backdrop.
+		if(hardwareBackdrop!=null && hardwareBackdrop.drawFrame(canvas, drawChildren)) return;
 		// Ordinary UI drawing failures must propagate, not be classified as capture failures.
 		super.dispatchDraw(canvas);
 		if(capturing || captureListener==null)
@@ -351,6 +366,7 @@ public class BackdropCaptureFrameLayout extends FrameLayout{
 	@Override
 	protected void onDetachedFromWindow(){
 		stopCapture();
+		setHardwareBackdrop(null);
 		super.onDetachedFromWindow();
 	}
 

@@ -699,6 +699,14 @@ public class HomeTabFragment extends MastodonToolbarFragment implements Scrollab
 	 * an inset, TOP_SLOT or capture margin. The native refresh indicator positions itself separately. */
 	private boolean updateTimelineTopGeometry(){
 		if(fragments==null) return true;
+		if(liquidToolbarController!=null && (liquidToolbarController.isHyperOsStyle() || liquidToolbarController.isColorOsStyle())){
+			Fragment active=getCurrentFragment();
+			RecyclerView list=active==null || active.getView()==null ? null : findTimelineRecycler(active.getView());
+			boolean scrolled=list!=null && list.canScrollVertically(-1);
+			liquidToolbarController.setContentScrolled(scrolled);
+			if(liquidToolbarController.isColorOsStyle())
+				liquidToolbarController.setContentScrollOffset(scrolled ? Math.min(V.dp(30), list.computeVerticalScrollOffset()) : 0);
+		}
 		android.graphics.Rect glass=new android.graphics.Rect();
 		boolean liquid=liquidToolbarController!=null && liquidToolbarController.getVisibleBoundsInWindow(glass);
 		int gap=getResources().getDimensionPixelSize(R.dimen.home_toolbar_content_gap);

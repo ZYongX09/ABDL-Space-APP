@@ -71,6 +71,8 @@ public class GlobalUserPreferences{
 	public static boolean removeTrackingParams;
 	public static boolean useIosLiquidNavigation;
 	public static boolean useSeamlessTransitions=true;
+	private static LiquidGlassStyle liquidGlassStyle=LiquidGlassStyle.HYPEROS;
+	private static final String LIQUID_GLASS_STYLE_CHOICE="liquidGlassStyle";
 	private static final String SEAMLESS_CHOICE="useSeamlessTransitions";
 	private static final String SEAMLESS_EXPLICIT_CHOICE="seamlessTransitionsExplicitlyChosen";
 
@@ -150,6 +152,11 @@ public class GlobalUserPreferences{
 		boolean storedIosLiquidNavigationPreference=prefs.getBoolean("useIosLiquidNavigation", true);
 		useIosLiquidNavigation=resolveIosLiquidNavigationEnabled(Build.VERSION.SDK_INT, hasIosLiquidNavigationPreference, storedIosLiquidNavigationPreference)
 				&& (hasIosLiquidNavigationPreference || !LiquidGlassCompatibility.shouldWarnAboutPerformance());
+		try{
+			liquidGlassStyle=LiquidGlassStyle.fromPreferenceValue(prefs.getString(LIQUID_GLASS_STYLE_CHOICE, null));
+		}catch(ClassCastException ignored){
+			liquidGlassStyle=LiquidGlassStyle.HYPEROS;
+		}
 		// Runtime fallback must not change the user's requested preference.
 //		enhanceTextSize=prefs.getBoolean("enhanceTextSize", false);
 
@@ -179,8 +186,28 @@ public class GlobalUserPreferences{
 		return LiquidGlassCompatibility.isSystemSupported();
 	}
 
+	/** Effective liquid glass master switch, regardless of the selected style. */
 	public static boolean isIosLiquidNavigationEnabled(){
 		return LiquidGlassCompatibility.isSupported() && useIosLiquidNavigation;
+	}
+
+	/** Null denotes classic rendering, not a change to the saved choice. */
+	@androidx.annotation.Nullable
+	public static LiquidGlassStyle getActiveLiquidGlassStyle(){
+		return isIosLiquidNavigationEnabled() ? liquidGlassStyle : null;
+	}
+
+	public static LiquidGlassStyle getLiquidGlassStyle(){
+		return liquidGlassStyle;
+	}
+
+	/** Persist only a changed style choice on supported systems, independently of the master switch. */
+	public static boolean setLiquidGlassStyle(LiquidGlassStyle style){
+		if(!isIosLiquidNavigationSupported() || style==null || style==liquidGlassStyle)
+			return false;
+		liquidGlassStyle=style;
+		getPrefs().edit().putString(LIQUID_GLASS_STYLE_CHOICE, style.preferenceValue).apply();
+		return true;
 	}
 
 	/** Only a deliberate settings action records a choice. Runtime capability is never a choice. */
@@ -306,6 +333,26 @@ public class GlobalUserPreferences{
 		AUTO,
 		LIGHT,
 		DARK
+	}
+
+	public enum LiquidGlassStyle{
+		IOS("ios"),
+		HYPEROS("hyperos"),
+		COLOROS("coloros");
+
+		private final String preferenceValue;
+
+		LiquidGlassStyle(String preferenceValue){
+			this.preferenceValue=preferenceValue;
+		}
+
+		private static LiquidGlassStyle fromPreferenceValue(String value){
+			for(LiquidGlassStyle style:values()){
+				if(style.preferenceValue.equals(value))
+					return style;
+			}
+			return HYPEROS;
+		}
 	}
 
 	public enum PreReplySheetType{

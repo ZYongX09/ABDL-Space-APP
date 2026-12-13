@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
@@ -78,7 +79,10 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.joinmastodon.android.GlobalUserPreferences.LiquidGlassStyle
 import org.joinmastodon.android.R
+import org.joinmastodon.android.ui.glass.coloros.ColorOsHomeToolbar
+import org.joinmastodon.android.ui.glass.coloros.ColorOsMenuBackHandle
 import org.joinmastodon.android.ui.compose.AppState
 import org.joinmastodon.android.ui.compose.LocalAppState
 import org.joinmastodon.android.ui.compose.MiuixAppTheme
@@ -87,6 +91,20 @@ import org.joinmastodon.android.ui.compose.navigation.liquid.iosIndicatorSpecula
 import org.joinmastodon.android.ui.compose.navigation.liquid.rememberGravityRotatedHighlight
 import org.joinmastodon.android.ui.compose.navigation.liquid.vibrancy
 import org.joinmastodon.android.ui.compose.ui.isInDarkTheme
+import org.joinmastodon.android.ui.glass.hyperos.HyperOsActionSpacing
+import org.joinmastodon.android.ui.glass.hyperos.HyperOsGlassTheme
+import org.joinmastodon.android.ui.glass.hyperos.HyperOsHeader
+import org.joinmastodon.android.ui.glass.hyperos.HyperOsHeaderButtonSize
+import org.joinmastodon.android.ui.glass.hyperos.HyperOsHeaderEdge
+import org.joinmastodon.android.ui.glass.hyperos.HyperOsHeaderHeight
+import org.joinmastodon.android.ui.glass.hyperos.NativeGlassBackdrop
+import org.joinmastodon.android.ui.glass.hyperos.glass.GlassIconButton
+import org.joinmastodon.android.ui.glass.hyperos.glass.GlassIconDropdownMenu
+import org.joinmastodon.android.ui.glass.hyperos.glass.glassPopupAnchor
+import org.joinmastodon.android.ui.glass.hyperos.glass.glassPopupAnchorContent
+import org.joinmastodon.android.ui.glass.hyperos.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.basic.DropdownEntry
+import top.yukonga.miuix.kmp.basic.DropdownItem
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.anim.folmeSpring
 import top.yukonga.miuix.kmp.basic.Icon
@@ -124,14 +142,22 @@ data class HomeToolbarComposeMenuItem @JvmOverloads constructor(
 	@DrawableRes val iconRes: Int? = null,
 )
 
-class HomeLiquidToolbarController(
+class HomeLiquidToolbarController @JvmOverloads constructor(
 	context: Context,
 	private val onTimelineSelected: IntConsumer,
 	private val onNewPosts: Runnable,
 	private val onCompose: Runnable,
 	private val onMenuItem: IntConsumer,
+	private val style: LiquidGlassStyle = LiquidGlassStyle.IOS,
 ) {
+	private val hyperOs = style == LiquidGlassStyle.HYPEROS
+	private val colorOs = style == LiquidGlassStyle.COLOROS
+	private val colorOsBack = ColorOsMenuBackHandle()
+	private var scrollOffsetState by mutableIntStateOf(0)
 	private val backdrop = ViewBitmapBackdrop()
+	private var hardwareBackdropState by mutableStateOf<NativeGlassBackdrop?>(null)
+	private var contentScrolledState by mutableStateOf(false)
+	private val leadingWindowOrigin = IntArray(2)
 	private var statusBarInsetState by mutableIntStateOf(0)
 	private var timelinesState by mutableStateOf(emptyList<HomeToolbarTimeline>())
 	private var selectedTimelineState by mutableIntStateOf(0)
@@ -174,7 +200,11 @@ class HomeLiquidToolbarController(
 		setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
 		setContent {
 			CompositionLocalProvider(LocalAppState provides AppState()) {
-				MiuixAppTheme { ToolbarContent() }
+				when (style) {
+					LiquidGlassStyle.HYPEROS -> HyperOsGlassTheme { HardwareToolbarContent() }
+					LiquidGlassStyle.COLOROS -> MiuixAppTheme { HardwareToolbarContent() }
+					LiquidGlassStyle.IOS -> MiuixAppTheme { ToolbarContent() }
+				}
 			}
 		}
 	}
@@ -218,7 +248,7 @@ class HomeLiquidToolbarController(
 					}
 				}
 			}
-			if(!isMenuVisible()) {
+			if(!colorOs && !isMenuVisible()) {
 				when(event.actionMasked) {
 					MotionEvent.ACTION_DOWN -> if(leadingGlassBounds.contains(event.x, event.y)) {
 						leadingGlassTouch = true
@@ -235,7 +265,7 @@ class HomeLiquidToolbarController(
 					}
 				}
 			}
-			if(event.actionMasked==MotionEvent.ACTION_DOWN && isMenuVisible() && !isInsideActiveGlass(event.x, event.y)) {
+			if(style==LiquidGlassStyle.IOS && event.actionMasked==MotionEvent.ACTION_DOWN && isMenuVisible() && !isInsideActiveGlass(event.x, event.y)) {
 				outsideGestureDown?.recycle()
 				outsideGestureDown = MotionEvent.obtain(event)
 				forwardingOutsideGesture = false
@@ -283,11 +313,16 @@ class HomeLiquidToolbarController(
 	fun setBackdropBitmap(bitmap: Bitmap?) {
 		backdrop.update(bitmap)
 	}
+	fun setHardwareBackdrop(value: NativeGlassBackdrop?) { hardwareBackdropState = value }
+	fun setContentScrolled(value: Boolean) { if (hyperOs) contentScrolledState = value }
+	fun setContentScrollOffset(px: Int) { if (colorOs) scrollOffsetState = px.coerceAtLeast(0) }
+	fun isHyperOsStyle(): Boolean = hyperOs
+	fun isColorOsStyle(): Boolean = colorOs
 	fun setContentTouchTarget(target: View?) { contentTouchTarget = target }
 	fun setStatusBarInset(insetPx: Int) { statusBarInsetState = insetPx.coerceAtLeast(0) }
 	fun setTimelines(items: List<HomeToolbarTimeline>, selectedIndex: Int) {
 		timelinesState = items
-		selectedTimelineState = selectedIndex.coerceIn(0, (items.size-1).coerceAtLeast(0))
+		selectedTimelineState = if(style==LiquidGlassStyle.IOS) selectedIndex.coerceIn(0, (items.size-1).coerceAtLeast(0)) else selectedIndex
 	}
 	fun setShowNewPosts(show: Boolean) { showNewPostsState = show }
 	fun setReminderState(hasUnreadAnnouncements: Boolean, hasUpdate: Boolean) {
@@ -306,10 +341,20 @@ class HomeLiquidToolbarController(
 		val wasPending = pendingMenuPageState!=HomeToolbarMenuPage.NONE
 		pendingMenuPageState = HomeToolbarMenuPage.NONE
 		menuPageState = HomeToolbarMenuPage.NONE
-		if(wasPending) menuOpenListener?.accept(false)
+		if(colorOs) colorOsBack.dismiss = null
+		if(wasPending || (wasOpen && style!=LiquidGlassStyle.IOS)) menuOpenListener?.accept(false)
 		if(wasOpen) backStateListener?.run()
 	}
 	private fun requestMenu(page: HomeToolbarMenuPage) {
+		if(style!=LiquidGlassStyle.IOS) {
+			val wasOpen = hasBackAction()
+			menuPageState = page
+			if(!wasOpen) {
+				menuOpenListener?.accept(true)
+				backStateListener?.run()
+			}
+			return
+		}
 		if(menuPageState!=HomeToolbarMenuPage.NONE) {
 			menuPageState = page
 			return
@@ -382,11 +427,16 @@ class HomeLiquidToolbarController(
 	fun hasBackAction(): Boolean = shouldConsumeToolbarBack(menuPageState!=HomeToolbarMenuPage.NONE, pendingMenuPageState!=HomeToolbarMenuPage.NONE)
 	fun onBackPressed(): Boolean {
 		if(!hasBackAction()) return false
+		if(colorOs && colorOsBack.handle()) return true
 		closeMenu()
 		return true
 	}
 	fun dispose() {
 		backStateListener = null
+		menuOpenListener = null
+		pendingMenuPageState = HomeToolbarMenuPage.NONE
+		menuPageState = HomeToolbarMenuPage.NONE
+		if(colorOs) colorOsBack.dismiss = null
 		view.removeCallbacks(markLeadingLongPress)
 		leadingGlassVelocityTracker?.recycle()
 		leadingGlassVelocityTracker = null
@@ -394,6 +444,7 @@ class HomeLiquidToolbarController(
 		outsideGestureDown = null
 		contentTouchTarget = null
 		glassCoordinates.fill(null)
+		hardwareBackdropState = null
 		composeView.disposeComposition()
 	}
 
@@ -595,6 +646,132 @@ class HomeLiquidToolbarController(
 	}
 
 	@Composable
+	private fun HardwareToolbarContent() {
+		val currentTimeline = timelinesState.firstOrNull { it.id == selectedTimelineState } ?: timelinesState.firstOrNull()
+		val timelineEntries = remember(timelinesState, currentTimeline?.id) {
+			listOf(DropdownEntry(items = timelinesState.map { item ->
+				DropdownItem(text = item.title, selected = item.id == currentTimeline?.id, icon = menuIcon(item.iconRes), onClick = { closeMenu(); onTimelineSelected.accept(item.id) })
+			}))
+		}
+		val composeEntries = remember(composeMenuState) {
+			listOf(DropdownEntry(items = composeMenuState.map { item ->
+				DropdownItem(text = item.title, icon = item.iconRes?.let { menuIcon(it) } ?: { modifier ->
+					Icon(imageVector = item.icon, contentDescription = null, modifier = modifier, tint = MiuixTheme.colorScheme.onSurface)
+				}, onClick = { closeMenu(); onMenuItem.accept(item.id) })
+			}))
+		}
+		val moreEntries = remember(rootMenuState, listsState, hashtagsState, remindersState) {
+			listOf(DropdownEntry(items = rootMenuState.map { item ->
+				val children = when (item.id) { R.id.lists -> listsState; R.id.hashtags -> hashtagsState; else -> emptyList() }
+				DropdownItem(
+					text = item.title,
+					icon = menuIcon(item.iconRes, (item.id == R.id.announcements && remindersState.announcementsBadged) ||
+						(item.id == R.id.settings && remindersState.settingsBadged)),
+					children = children.takeIf { it.isNotEmpty() }?.map { child ->
+						DropdownItem(text = child.title, icon = menuIcon(child.iconRes), onClick = { closeMenu(); onMenuItem.accept(child.id) })
+					},
+					onClick = { closeMenu(); onMenuItem.accept(item.id) },
+				)
+			}))
+		}
+		if (colorOs) {
+			ColorOsHomeToolbar(hardwareBackdropState?.colorOs, scrollOffsetState.toFloat(), statusBarInsetState,
+				currentTimeline, showNewPostsState, remindersState.overflowBadged, menuPageState,
+				timelineEntries, composeEntries, moreEntries, ::requestMenu, { onNewPosts.run() }, ::closeMenu,
+				{ index, coordinates -> glassCoordinates[index] = coordinates }, colorOsBack)
+			return
+		}
+		val leading = rememberGlassPopupAnchor()
+		val more = rememberGlassPopupAnchor()
+		val compose = rememberGlassPopupAnchor()
+		val tint = MiuixTheme.colorScheme.onSurface
+		val showChevron = !showNewPostsState
+		val title = if (showChevron) currentTimeline?.title.orEmpty() else stringResource(R.string.see_new_posts)
+		val titleStyle = MiuixTheme.textStyles.main.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium)
+		val density = LocalDensity.current
+		val topInset = with(density) { statusBarInsetState.toDp() }
+		val direction = LocalLayoutDirection.current
+		SideEffect { toolbarLayoutDirection = direction }
+		val source = hardwareBackdropState?.takeIf { it.ready }
+		BoxWithConstraints(Modifier.fillMaxSize()) {
+			val textMeasurer = rememberTextMeasurer()
+			val titleWidth = remember(title, titleStyle, textMeasurer) {
+				textMeasurer.measure(title, style = titleStyle, maxLines = 1, softWrap = false).size.width
+			}
+			val leadingWidth = with(density) {
+				val max = (constraints.maxWidth - 2 * (HyperOsHeaderEdge.roundToPx() + HyperOsHeaderButtonSize.roundToPx() + HyperOsActionSpacing.roundToPx())).coerceAtLeast(1)
+				val fixed = 2 * HyperOsHeaderEdge.roundToPx() + 28.dp.roundToPx() + TOOLBAR_TITLE_GAP_DP.dp.roundToPx() +
+					if (showChevron) TOOLBAR_CHEVRON_DP.dp.roundToPx() + TOOLBAR_CHEVRON_GAP_DP.dp.roundToPx() else 0
+				(titleWidth + fixed).coerceAtLeast(96.dp.roundToPx()).coerceAtMost(max).toDp()
+			}
+			val moreLabel = stringResource(R.string.more_options)
+			val composeLabel = stringResource(R.string.new_post)
+			val active = menuPageState
+			val leadingContents: @Composable () -> Unit = {
+				Row(Modifier.width(leadingWidth).height(HyperOsHeaderButtonSize).padding(horizontal = HyperOsHeaderEdge), verticalAlignment = Alignment.CenterVertically) {
+					ResourceIcon(if (showChevron) currentTimeline?.iconRes ?: R.drawable.ic_fluent_home_24_regular else R.drawable.ic_fluent_arrow_up_16_filled, 28, tint)
+					Spacer(Modifier.width(TOOLBAR_TITLE_GAP_DP.dp))
+					Text(title, Modifier.weight(1f, fill = false).testTag("home-liquid-leading-title"), style = titleStyle, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+					if (showChevron) {
+						Spacer(Modifier.width(TOOLBAR_CHEVRON_GAP_DP.dp))
+						ResourceIcon(R.drawable.ic_fluent_chevron_down_16_filled, TOOLBAR_CHEVRON_DP, tint)
+					}
+				}
+			}
+			val moreContents: @Composable () -> Unit = {
+				Box {
+					ResourceIcon(R.drawable.ic_fluent_more_vertical_24_regular, 28, tint)
+					if (remindersState.overflowBadged) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(Color.Red, CircleShape))
+				}
+			}
+			val composeContents: @Composable () -> Unit = { ResourceIcon(R.drawable.ic_fluent_edit_24_regular, 28, tint) }
+			val top = topInset + (HyperOsHeaderHeight - HyperOsHeaderButtonSize) / 2
+			HyperOsHeader(source, contentScrolledState, topInset, controls = {
+				GlassIconButton(
+					onClick = { if (showNewPostsState) onNewPosts.run() else requestMenu(HomeToolbarMenuPage.TIMELINES) },
+					modifier = Modifier.align(Alignment.TopStart).padding(start = HyperOsHeaderEdge, top = top)
+						.testTag("home-liquid-leading").glassPopupAnchor(leading, HyperOsHeaderButtonSize / 2, floating = true)
+						.onGloballyPositioned {
+							glassCoordinates[0] = it
+							val bounds = it.boundsInWindow()
+							view.getLocationInWindow(leadingWindowOrigin)
+							val (x, y) = leadingWindowOrigin
+							leadingGlassBounds.set(bounds.left-x, bounds.top-y, bounds.right-x, bounds.bottom-y)
+						},
+					width = leadingWidth,
+				) { Box(Modifier.glassPopupAnchorContent(leading)) { leadingContents() } }
+				Row(Modifier.align(Alignment.TopEnd).padding(top = top, end = HyperOsHeaderEdge), verticalAlignment = Alignment.CenterVertically) {
+					GlassIconButton(
+						onClick = { requestMenu(HomeToolbarMenuPage.COMPOSE) },
+						modifier = Modifier.onGloballyPositioned { glassCoordinates[2] = it }
+							.semantics { contentDescription = composeLabel }.glassPopupAnchor(compose, HyperOsHeaderButtonSize / 2, floating = true),
+					) { Box(Modifier.glassPopupAnchorContent(compose)) { composeContents() } }
+					Spacer(Modifier.width(HyperOsActionSpacing))
+					GlassIconButton(
+						onClick = { requestMenu(HomeToolbarMenuPage.ROOT) },
+						modifier = Modifier.onGloballyPositioned { glassCoordinates[1] = it }
+							.semantics { contentDescription = moreLabel }.glassPopupAnchor(more, HyperOsHeaderButtonSize / 2, floating = true),
+					) { Box(Modifier.glassPopupAnchorContent(more)) { moreContents() } }
+				}
+			}, popups = { scene ->
+				// Unlike the iOS morph, a floating popup does not change the timeline's top padding.
+				GlassIconDropdownMenu(active == HomeToolbarMenuPage.TIMELINES, ::closeMenu, leading, leadingContents,
+					timelineEntries, scene, horizontalAlignment = Alignment.Start, handleBack = false)
+				GlassIconDropdownMenu(active == HomeToolbarMenuPage.COMPOSE, ::closeMenu, compose, composeContents, composeEntries, scene, handleBack = false)
+				GlassIconDropdownMenu(active == HomeToolbarMenuPage.ROOT, ::closeMenu, more, moreContents, moreEntries, scene,
+					collapseOnSelection = false, handleBack = false)
+			})
+		}
+	}
+
+	private fun menuIcon(@DrawableRes icon: Int, badged: Boolean = false): @Composable (Modifier) -> Unit = { modifier ->
+		Box(modifier) {
+			ResourceIcon(icon, 24, MiuixTheme.colorScheme.onSurface)
+			if (badged) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(Color.Red, CircleShape))
+		}
+	}
+
+	@Composable
 	private fun MenuContent(page: HomeToolbarMenuPage, highlightedIndex: Int?) {
 		if(page==HomeToolbarMenuPage.TIMELINES || page==HomeToolbarMenuPage.ROOT || page==HomeToolbarMenuPage.COMPOSE) {
 			MenuPage(page, highlightedIndex)
@@ -739,5 +916,24 @@ class HomeLiquidToolbarController(
 			},
 		)
 	}
+}
 
+/** Inflate the original Fluent vectors with Android's theme so their path alpha survives tinting. */
+@Composable
+internal fun HomeToolbarResourceIcon(@DrawableRes icon: Int, size: Dp, tint: Color, fitCenter: Boolean = false) {
+	AndroidView(
+		modifier = Modifier.size(size),
+		factory = { context -> ImageView(context).apply {
+			isClickable = false
+			isFocusable = false
+			isEnabled = false
+			importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+		} },
+		update = { imageView ->
+			imageView.scaleType = if (fitCenter) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_INSIDE
+			imageView.setImageResource(icon)
+			val color = tint.toArgb()
+			if (imageView.imageTintList?.defaultColor != color) imageView.imageTintList = ColorStateList.valueOf(color)
+		},
+	)
 }

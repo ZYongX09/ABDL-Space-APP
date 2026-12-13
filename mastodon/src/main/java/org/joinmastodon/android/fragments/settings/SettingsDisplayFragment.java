@@ -12,6 +12,7 @@ import android.widget.ImageView;
 
 import org.joinmastodon.android.E;
 import org.joinmastodon.android.GlobalUserPreferences;
+import org.joinmastodon.android.GlobalUserPreferences.LiquidGlassStyle;
 import org.joinmastodon.android.MastodonApp;
 import org.joinmastodon.android.R;
 import org.joinmastodon.android.api.session.AccountLocalPreferences;
@@ -44,8 +45,9 @@ public class SettingsDisplayFragment extends BaseSettingsFragment<Void>{
 	// MOSHIDON:
 	private ListItem<Void> colorItem;
 	private CheckableListItem<Void> trueBlackModeItem, iosLiquidNavigationItem, seamlessTransitionsItem;
+	private ListItem<Void> liquidGlassStyleItem;
 	private AccountLocalPreferences lp;
-	private AlertDialog liquidNavigationDialog;
+	private AlertDialog liquidNavigationDialog, liquidGlassStyleDialog;
 
 	@Override
 	public void onCreate(Bundle savedInstanceState){
@@ -77,6 +79,11 @@ public class SettingsDisplayFragment extends BaseSettingsFragment<Void>{
 					CheckableListItem.Style.SWITCH, GlobalUserPreferences.useIosLiquidNavigation, R.drawable.ic_fluent_navigation_24_regular,
 					item->requestLiquidNavigation(!item.checked)));
 			iosLiquidNavigationItem.checkedChangeListener=this::requestLiquidNavigation;
+			liquidGlassStyleItem=new ListItem<>(R.string.settings_liquid_glass_style,
+					getLiquidGlassStyleLabel(GlobalUserPreferences.getLiquidGlassStyle()), R.drawable.ic_fluent_blur_24_regular,
+					this::onLiquidGlassStyleClick);
+			if(GlobalUserPreferences.isIosLiquidNavigationEnabled())
+				items.add(liquidGlassStyleItem);
 		}
 
 		items.add(seamlessTransitionsItem=new CheckableListItem<>(R.string.settings_seamless_transitions,
@@ -126,11 +133,12 @@ public class SettingsDisplayFragment extends BaseSettingsFragment<Void>{
 	@Override
 	protected void onHidden(){
 		super.onHidden();
+		dismissLiquidNavigationDialog();
+		dismissLiquidGlassStyleDialog();
 		GlobalUserPreferences.showCWs=showCWsItem.checked;
 		GlobalUserPreferences.hideSensitiveMedia=hideSensitiveMediaItem.checked;
 		GlobalUserPreferences.showInteractionCounts=interactionCountsItem.checked;
 		GlobalUserPreferences.customEmojiInNames=emojiInNamesItem.checked;
-		dismissLiquidNavigationDialog();
 		GlobalUserPreferences.save();
 		E.post(new StatusDisplaySettingsChangedEvent(accountID));
 	}
@@ -139,6 +147,7 @@ public class SettingsDisplayFragment extends BaseSettingsFragment<Void>{
 	protected void onShown(){
 		super.onShown();
 		if(seamlessTransitionsItem!=null) updateSeamlessTransitions(SharedViewRom.availability());
+		updateLiquidNavigationItems();
 	}
 
 	@Override
@@ -179,6 +188,7 @@ public class SettingsDisplayFragment extends BaseSettingsFragment<Void>{
 	private void requestLiquidNavigation(boolean enabled){
 		if(iosLiquidNavigationItem==null || !GlobalUserPreferences.isIosLiquidNavigationSupported())
 			return;
+		iosLiquidNavigationItem.checked=GlobalUserPreferences.useIosLiquidNavigation;
 		rebindItem(iosLiquidNavigationItem);
 		if(liquidNavigationDialog!=null || iosLiquidNavigationItem.checked==enabled)
 			return;
@@ -206,11 +216,85 @@ public class SettingsDisplayFragment extends BaseSettingsFragment<Void>{
 	}
 
 	private void setLiquidNavigation(boolean enabled){
-		iosLiquidNavigationItem.checked=enabled;
+		if(!GlobalUserPreferences.isIosLiquidNavigationSupported() || GlobalUserPreferences.useIosLiquidNavigation==enabled)
+			return;
 		GlobalUserPreferences.useIosLiquidNavigation=enabled;
 		GlobalUserPreferences.save();
-		rebindItem(iosLiquidNavigationItem);
+		updateLiquidNavigationItems();
 		E.post(new StatusDisplaySettingsChangedEvent(accountID));
+	}
+
+	private void updateLiquidNavigationItems(){
+		if(iosLiquidNavigationItem==null)
+			return;
+		boolean checked=GlobalUserPreferences.useIosLiquidNavigation;
+		if(iosLiquidNavigationItem.checked!=checked){
+			iosLiquidNavigationItem.checked=checked;
+			rebindItem(iosLiquidNavigationItem);
+		}
+
+		int stylePosition=data.indexOf(liquidGlassStyleItem);
+		if(GlobalUserPreferences.isIosLiquidNavigationEnabled()){
+			int label=getLiquidGlassStyleLabel(GlobalUserPreferences.getLiquidGlassStyle());
+			if(stylePosition==-1){
+				liquidGlassStyleItem.subtitleRes=label;
+				stylePosition=data.indexOf(iosLiquidNavigationItem)+1;
+				data.add(stylePosition, liquidGlassStyleItem);
+				if(itemsAdapter!=null) itemsAdapter.notifyItemInserted(stylePosition);
+			}else if(liquidGlassStyleItem.subtitleRes!=label){
+				liquidGlassStyleItem.subtitleRes=label;
+				if(itemsAdapter!=null) itemsAdapter.notifyItemChanged(stylePosition, liquidGlassStyleItem);
+			}
+		}else if(stylePosition!=-1){
+			dismissLiquidGlassStyleDialog();
+			data.remove(stylePosition);
+			if(itemsAdapter!=null) itemsAdapter.notifyItemRemoved(stylePosition);
+		}
+	}
+
+	private static int getLiquidGlassStyleLabel(LiquidGlassStyle style){
+		return switch(style){
+			case IOS -> R.string.settings_liquid_glass_style_ios;
+			case HYPEROS -> R.string.settings_liquid_glass_style_hyperos;
+			case COLOROS -> R.string.settings_liquid_glass_style_coloros;
+		};
+	}
+
+	private void onLiquidGlassStyleClick(ListItem<?> item){
+		if(liquidGlassStyleDialog!=null || !isResumed() || isHidden() || !GlobalUserPreferences.isIosLiquidNavigationEnabled())
+			return;
+		LiquidGlassStyle[] styles=LiquidGlassStyle.values();
+		CharSequence[] labels=new CharSequence[styles.length];
+		for(int i=0;i<styles.length;i++)
+			labels[i]=getText(getLiquidGlassStyleLabel(styles[i]));
+		int selected=Arrays.asList(styles).indexOf(GlobalUserPreferences.getLiquidGlassStyle());
+		AlertDialog dialog=new M3AlertDialogBuilder(getActivity())
+				.setTitle(R.string.settings_liquid_glass_style)
+				.setSingleChoiceItems(labels, selected, (dlg, which)->{
+					if(liquidGlassStyleDialog!=dlg || !liquidGlassStyleDialog.isShowing())
+						return;
+					dismissLiquidGlassStyleDialog();
+					if(!isResumed() || isHidden() || !GlobalUserPreferences.isIosLiquidNavigationEnabled()
+							|| !GlobalUserPreferences.setLiquidGlassStyle(styles[which]))
+						return;
+					updateLiquidNavigationItems();
+					E.post(new StatusDisplaySettingsChangedEvent(accountID));
+				})
+				.setNegativeButton(R.string.cancel, null)
+				.create();
+		liquidGlassStyleDialog=dialog;
+		dialog.setOnDismissListener(ignored->{
+			if(liquidGlassStyleDialog==dialog)
+				liquidGlassStyleDialog=null;
+		});
+		dialog.show();
+	}
+
+	private void dismissLiquidGlassStyleDialog(){
+		AlertDialog dialog=liquidGlassStyleDialog;
+		liquidGlassStyleDialog=null;
+		if(dialog!=null)
+			dialog.dismiss();
 	}
 
 	private void dismissLiquidNavigationDialog(){
@@ -223,6 +307,7 @@ public class SettingsDisplayFragment extends BaseSettingsFragment<Void>{
 	@Override
 	public void onPause(){
 		dismissLiquidNavigationDialog();
+		dismissLiquidGlassStyleDialog();
 		super.onPause();
 	}
 

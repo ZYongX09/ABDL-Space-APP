@@ -34,6 +34,8 @@ public class OpenSourceLicensesFragment extends ToolbarFragment {
 		new OpenSourceLibrary("2FAS Security (adapted source)", "5.6.0", "GPL-3.0-only", "https://github.com/twofas/2fas-android/tree/119ead28ed8d3d2215afd8f55428c1586401149b"),
 		new OpenSourceLibrary("FlowReader (reader-core)", "c56512d1b55aaf332fbd7ab10c0d94f260a75992", "GPL-3.0", "https://github.com/HuZaiGong/flowreader/tree/c56512d1b55aaf332fbd7ab10c0d94f260a75992"),
 		new OpenSourceLibrary("miuix liquid effects / AndroidLiquidGlass (adapted effects, not a binary dependency)", null, "Apache-2.0", "https://github.com/Kyant0/AndroidLiquidGlass"),
+		new OpenSourceLibrary("Miuix HyperOS glass (adapted source)", "0.9.5 (d15a2e270566)", "Apache-2.0", "https://github.com/compose-miuix-ui/miuix/tree/d15a2e270566cab3c5348e2439f9404f3a00681a"),
+		new OpenSourceLibrary("COUI ColorOS glass (adapted source)", "2.1.0 (2a6ac5478295)", "Apache-2.0", "https://github.com/suqi8/coui/tree/2a6ac5478295fee5f086f66da18f5ef770dd430f"),
 		new OpenSourceLibrary("itshover (adapted animated icons)", null, "Apache-2.0", "https://github.com/itshover/itshover"),
 		new OpenSourceLibrary("Diff Match and Patch (bundled source)", null, "Apache-2.0", "https://github.com/google/diff-match-patch"),
 		// 二进制库：按 releaseRuntimeClasspath 的实际解析版本，而非仅按 Gradle 请求版本。

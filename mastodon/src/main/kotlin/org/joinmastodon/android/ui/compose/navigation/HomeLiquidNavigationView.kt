@@ -9,6 +9,7 @@ import android.widget.ImageView
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,13 +37,23 @@ import java.util.function.IntPredicate
 import me.grishka.appkit.imageloader.ViewImageLoader
 import me.grishka.appkit.imageloader.requests.UrlImageLoaderRequest
 import me.grishka.appkit.utils.V
+import org.joinmastodon.android.GlobalUserPreferences.LiquidGlassStyle
 import org.joinmastodon.android.R
+import org.joinmastodon.android.ui.compose.ui.isInDarkTheme
+import org.joinmastodon.android.ui.glass.coloros.ColorOsFloatingNavigation
+import org.joinmastodon.android.ui.glass.coloros.ColorOsNavigationItem
+import org.joinmastodon.android.ui.glass.coloros.shader.ProvideColorOsShaderCache
 import org.joinmastodon.android.ui.OutlineProviders
 import org.joinmastodon.android.ui.views.ItshoverNavigationIconView
 import org.joinmastodon.android.ui.compose.AppState
 import org.joinmastodon.android.ui.compose.LocalAppState
 import org.joinmastodon.android.ui.compose.MiuixAppTheme
 import org.joinmastodon.android.ui.compose.navigation.liquid.IosLiquidGlassNavigationBar
+import org.joinmastodon.android.ui.glass.hyperos.HyperOsGlassTheme
+import org.joinmastodon.android.ui.glass.hyperos.NativeGlassBackdrop
+import org.joinmastodon.android.ui.glass.hyperos.glass.GlassNavigationBar
+import org.joinmastodon.android.ui.glass.hyperos.glass.glassNavigationBottomPadding
+import org.joinmastodon.android.ui.glass.hyperos.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.basic.Badge
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.NavigationItem
@@ -72,13 +83,15 @@ object HomeNavigationTabs {
 internal fun snapNavigationDragTarget(value: Float, tabsCount: Int): Int =
 	value.roundToInt().coerceIn(0, tabsCount - 1)
 
-class HomeLiquidNavigationController(
+class HomeLiquidNavigationController @JvmOverloads constructor(
 	context: Context,
 	initialSelectedTab: Int,
 	private val avatarUrl: String?,
 	private val onTabClick: IntConsumer,
 	private val onTabLongClick: IntPredicate,
+	private val style: LiquidGlassStyle = LiquidGlassStyle.IOS,
 ) {
+	private val hyperOs = style == LiquidGlassStyle.HYPEROS
 	private var selectedTabState by mutableIntStateOf(initialSelectedTab)
 	private var unreadBadgeState by mutableStateOf<String?>(null)
 	private var diaperBadgeVisibleState by mutableStateOf(false)
@@ -88,6 +101,7 @@ class HomeLiquidNavigationController(
 	private var fillAlphaState by mutableStateOf(-1f)
 	private val backdrop = ViewBitmapBackdrop()
 	private val mapBackdrop = MapNavigationBackdrop()
+	private var hardwareBackdropState by mutableStateOf<NativeGlassBackdrop?>(null)
 	internal val currentBackdrop: top.yukonga.miuix.kmp.blur.Backdrop
 		get() = if (mapBackdropActive) mapBackdrop else backdrop
 
@@ -95,9 +109,8 @@ class HomeLiquidNavigationController(
 		setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
 		setContent {
 			CompositionLocalProvider(LocalAppState provides AppState()) {
-				MiuixAppTheme {
-					HomeLiquidNavigationContent()
-				}
+				if (hyperOs) HyperOsGlassTheme { HomeLiquidNavigationContent() }
+				else MiuixAppTheme { HomeLiquidNavigationContent() }
 			}
 		}
 	}
@@ -122,6 +135,8 @@ class HomeLiquidNavigationController(
 		if (!mapBackdropActive) backdrop.update(bitmap)
 	}
 
+	fun setHardwareBackdrop(value: NativeGlassBackdrop?) { hardwareBackdropState = value }
+
 	/** Enter map mode even during LOADING: a normal strip must never replace a map sample. */
 	fun setMapBackdropActive(active: Boolean, fillAlpha: Float) {
 		if (mapBackdropActive != active) {
@@ -144,6 +159,7 @@ class HomeLiquidNavigationController(
 		mapBackdrop.clear()
 		mapSourceState = null
 		backdrop.update(null)
+		hardwareBackdropState = null
 		view.disposeComposition()
 	}
 
@@ -153,7 +169,8 @@ class HomeLiquidNavigationController(
 		// Cancels on map exit/source replacement/composition detach. Only map pixels are read;
 		// source.draw cannot capture an SDK TextureView and is never used for this backdrop.
 		LaunchedEffect(mapBackdropActive, mapSourceState) {
-			if (mapBackdropActive && mapSourceState != null) {
+			// HyperOS and ColorOS reuse the SDK snapshot without a synchronous TextureView read each frame.
+			if (style == LiquidGlassStyle.IOS && mapBackdropActive && mapSourceState != null) {
 				while (true) {
 					withFrameNanos { }
 					mapBackdrop.captureLiveFrame()
@@ -167,6 +184,11 @@ class HomeLiquidNavigationController(
 			NavigationItem(view.context.getString(R.string.diaper), androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_tab_rating)),
 			NavigationItem(view.context.getString(R.string.my_profile), androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_tab_rating)),
 		)
+		when (style) {
+			LiquidGlassStyle.HYPEROS -> { HyperOsNavigationContent(items, selectedIndex); return }
+			LiquidGlassStyle.COLOROS -> { ColorOsNavigationContent(items, selectedIndex); return }
+			LiquidGlassStyle.IOS -> Unit
+		}
 		val iconTypes = intArrayOf(
 			ItshoverNavigationIconView.ICON_HOME,
 			ItshoverNavigationIconView.ICON_STAR,
@@ -218,15 +240,87 @@ class HomeLiquidNavigationController(
 			)
 		}
 	}
+
+	@Composable
+	private fun ColorOsNavigationContent(items: List<NavigationItem>, selectedIndex: Int) = ProvideColorOsShaderCache {
+		val tokens = remember { HomeNavigationTabs.ids.map { mutableIntStateOf(0) } }
+		val tabs = items.mapIndexed { index, item ->
+			val tab = HomeNavigationTabs.ids[index]
+			val badge: (@Composable () -> Unit)? = when {
+				tab == R.id.tab_diaper && diaperBadgeVisibleState -> ({ Badge { Text(androidx.compose.ui.res.stringResource(R.string.general_new_feature)) } })
+				tab == R.id.tab_profile && !unreadBadgeState.isNullOrEmpty() -> ({ Badge { Text(unreadBadgeState.orEmpty()) } })
+				else -> null
+			}
+			ColorOsNavigationItem(item.label, icon = { tint ->
+				val token = tokens[index].intValue
+				CompositionLocalProvider(LocalContentColor provides tint) {
+					when (tab) {
+						R.id.tab_profile -> AvatarIcon(avatarUrl, token, 24)
+						R.id.tab_diaper -> ItshoverIcon(ItshoverNavigationIconView.ICON_STAR, token, 24)
+						R.id.tab_home -> ItshoverIcon(ItshoverNavigationIconView.ICON_HOME, token, 24)
+						else -> Icon(imageVector = item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
+					}
+				}
+			}, badge = badge)
+		}
+		ColorOsFloatingNavigation(
+			items = tabs, selectedIndex = selectedIndex, isDark = isInDarkTheme(),
+			backdrop = if (mapBackdropActive) mapBackdrop.colorOs else hardwareBackdropState?.colorOs,
+			bottomInset = with(LocalDensity.current) { bottomInsetState.toDp() },
+			onSelect = { index -> tokens[index].intValue++; onTabClick.accept(HomeNavigationTabs.ids[index]) },
+			onItemLongClick = { index -> onTabLongClick.test(HomeNavigationTabs.ids[index]) },
+		)
+	}
+
+	@Composable
+	private fun HyperOsNavigationContent(items: List<NavigationItem>, selectedIndex: Int) {
+		val tokens = remember { HomeNavigationTabs.ids.map { mutableIntStateOf(0) } }
+		val glassItems = items.mapIndexed { index, item ->
+			val tab = HomeNavigationTabs.ids[index]
+			val badge: (@Composable () -> Unit)? = when {
+				tab == R.id.tab_diaper && diaperBadgeVisibleState -> ({ Badge { Text(androidx.compose.ui.res.stringResource(R.string.general_new_feature)) } })
+				tab == R.id.tab_profile && !unreadBadgeState.isNullOrEmpty() -> ({ Badge { Text(unreadBadgeState.orEmpty()) } })
+				else -> null
+			}
+			GlassNavigationItem(icon = item.icon, label = item.label, badge = badge, iconContent = { tint ->
+				val token = tokens[index].intValue
+				CompositionLocalProvider(LocalContentColor provides tint) {
+					when (tab) {
+						R.id.tab_profile -> AvatarIcon(avatarUrl, token, 25)
+						R.id.tab_diaper -> ItshoverIcon(ItshoverNavigationIconView.ICON_STAR, token, 25)
+						R.id.tab_home -> ItshoverIcon(ItshoverNavigationIconView.ICON_HOME, token, 25)
+						else -> Icon(imageVector = item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(25.dp))
+					}
+				}
+			})
+		}
+		val sampled = if (mapBackdropActive) mapBackdrop.hyperOs
+			else hardwareBackdropState?.takeIf { it.ready }
+		// AppKit consumes WindowInsets before the Compose child. Use the same placement rule
+		// as the example, with the inset this controller receives from the native host.
+		val bottomPadding = with(LocalDensity.current) { glassNavigationBottomPadding(bottomInsetState.toDp()) }
+		GlassNavigationBar(
+			items = glassItems,
+			selectedIndex = selectedIndex,
+			onSelect = { index ->
+				tokens[index].intValue++
+				onTabClick.accept(HomeNavigationTabs.ids[index])
+			},
+			onItemLongClick = { index -> onTabLongClick.test(HomeNavigationTabs.ids[index]) },
+			backdrop = sampled,
+			defaultWindowInsetsPadding = false,
+			modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = bottomPadding),
+		)
+	}
 }
 
 @Composable
-private fun ItshoverIcon(iconType: Int, animationToken: Int) {
+private fun ItshoverIcon(iconType: Int, animationToken: Int, iconSize: Int = 22) {
 	val tint = LocalContentColor.current.toArgb()
 	var iconView by remember { mutableStateOf<ItshoverNavigationIconView?>(null) }
 	var consumedToken by remember { mutableIntStateOf(animationToken) }
 	AndroidView(
-		modifier = Modifier.size(22.dp),
+		modifier = Modifier.size(iconSize.dp),
 		factory = { context ->
 			ItshoverNavigationIconView(context).apply {
 				this.iconType = iconType
@@ -246,15 +340,15 @@ private fun ItshoverIcon(iconType: Int, animationToken: Int) {
 }
 
 @Composable
-private fun AvatarIcon(avatarUrl: String?, animationToken: Int) {
+private fun AvatarIcon(avatarUrl: String?, animationToken: Int, iconSize: Int = 22) {
 	var imageView by remember { mutableStateOf<ImageView?>(null) }
 	var consumedToken by remember { mutableIntStateOf(animationToken) }
 	AndroidView(
-		modifier = Modifier.size(22.dp),
+		modifier = Modifier.size(iconSize.dp),
 		factory = { context ->
 			ImageView(context).apply {
 				imageView = this
-				layoutParams = ViewGroup.LayoutParams(V.dp(22f), V.dp(22f))
+				layoutParams = ViewGroup.LayoutParams(V.dp(iconSize.toFloat()), V.dp(iconSize.toFloat()))
 				scaleType = ImageView.ScaleType.CENTER_CROP
 				outlineProvider = OutlineProviders.OVAL
 				clipToOutline = true

@@ -25,12 +25,15 @@ import com.squareup.otto.Subscribe;
 import org.joinmastodon.android.BuildConfig;
 import org.joinmastodon.android.E;
 import org.joinmastodon.android.GlobalUserPreferences;
+import org.joinmastodon.android.GlobalUserPreferences.LiquidGlassStyle;
 import org.joinmastodon.android.PushNotificationReceiver;
 import org.joinmastodon.android.R;
 import org.joinmastodon.android.api.requests.notifications.GetNotificationsV1;
 import org.joinmastodon.android.api.requests.notifications.GetUnreadNotificationsCount;
 import org.joinmastodon.android.api.session.AccountSession;
 import org.joinmastodon.android.api.session.AccountSessionManager;
+import org.joinmastodon.android.api.session.ContentAccessCoordinator;
+import org.joinmastodon.android.api.session.NBWForumOptionsRepository;
 import org.joinmastodon.android.events.NotificationsMarkerUpdatedEvent;
 import org.joinmastodon.android.events.StatusDisplaySettingsChangedEvent;
 import org.joinmastodon.android.chat.ui.ConversationsFragment;
@@ -41,7 +44,9 @@ import org.joinmastodon.android.model.Account;
 import org.joinmastodon.android.model.Instance;
 import org.joinmastodon.android.model.Notification;
 import org.joinmastodon.android.model.NotificationType;
+import org.joinmastodon.android.security.AppSecurity;
 import org.joinmastodon.android.ui.M3AlertDialogBuilder;
+import org.joinmastodon.android.ui.glass.hyperos.NativeGlassBackdrop;
 import org.joinmastodon.android.ui.sheets.LocationPermissionSheet;
 import org.joinmastodon.android.ui.utils.LocationUtils;
 import org.joinmastodon.android.ui.utils.OemUtils;
@@ -58,6 +63,8 @@ import org.joinmastodon.android.utils.ObjectIdComparator;
 import org.parceler.Parcels;
 
 import static org.joinmastodon.android.ui.compose.navigation.HomeLiquidToolbarModelKt.homeToolbarCaptureHeightDp;
+import static org.joinmastodon.android.ui.glass.coloros.ColorOsThemeKt.colorOsGlassUnderlay;
+import static org.joinmastodon.android.ui.glass.hyperos.HyperOsGlassThemeKt.hyperOsGlassUnderlay;
 
 import top.yukonga.miuix.kmp.icon.MiuixIcons;
 
@@ -107,6 +114,10 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 	private boolean liquidToolbarMenuOpen;
 	private boolean liquidHardwareVerified;
 	private boolean liquidCaptureStarted;
+	private LiquidGlassStyle liquidStyle;
+	private NativeGlassBackdrop hardwareBackdrop;
+	private ContentAccessCoordinator.Cancelable glassAccessObserver;
+	private NBWForumOptionsRepository.Cancelable glassNbwObserver;
 	private boolean parentActive;
 	private Runnable liquidStartupRunnable;
 	private View.OnAttachStateChangeListener liquidAttachListener;
@@ -337,6 +348,7 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 	@Override
 	protected void onHidden(){
 		parentActive=false;
+		if(usesHardwareGlass()) stopLiquidCapture();
 		updateMapTabVisibility();
 		super.onHidden();
 	}
@@ -463,6 +475,11 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 			.show(newFragment)
 			.commitNow();
 		currentTab=tab;
+		if(usesHardwareGlass()){
+			selectTabInNavigation(tab);
+			resetHardwareGlass();
+			updateHardwareGlassSource();
+		}
 		updateMapTabVisibility();
 		maybeTriggerLoading(newFragment);
 		updateLiquidToolbarVisibility();
@@ -535,6 +552,8 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 	protected void onShown(){
 		super.onShown();
 		parentActive=true;
+		LiquidGlassStyle style=GlobalUserPreferences.getActiveLiquidGlassStyle();
+		if(style!=null && style!=LiquidGlassStyle.IOS) scheduleLiquidStartup();
 		updateMapTabVisibility();
 		showFeatureDialogIfNeeded();
 		// 引导序列：位置权限 → 关闭后 2s → 开启实时通知
@@ -726,13 +745,13 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 
 	@Subscribe
 	public void onStatusDisplaySettingsChanged(StatusDisplaySettingsChangedEvent ev){
-		if(!ev.accountID.equals(accountID))
-			return;
+		// Glass settings are global even when Display was opened for a different account.
 		if(navigationHost!=null && getActivity()!=null){
-			if(!GlobalUserPreferences.isIosLiquidNavigationEnabled())
-				restoreClassicNavigation();
-			else
+			if(!GlobalUserPreferences.isIosLiquidNavigationEnabled()){
+				if(liquidNavigationController!=null || liquidStartupRunnable!=null) restoreClassicNavigation();
+			}else if(liquidNavigationController==null || liquidStyle!=GlobalUserPreferences.getActiveLiquidGlassStyle()){
 				scheduleLiquidStartup();
+			}
 		}
 
 		// FIXME: figure this out
@@ -746,12 +765,70 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 		liquidStartupRunnable=null;
 	}
 
+	private boolean usesHardwareGlass(){
+		return liquidStyle==LiquidGlassStyle.HYPEROS || liquidStyle==LiquidGlassStyle.COLOROS;
+	}
+
 	private void stopLiquidCapture(){
 		liquidCaptureStarted=false;
+		if(glassAccessObserver!=null){ glassAccessObserver.cancel(); glassAccessObserver=null; }
+		if(glassNbwObserver!=null){ glassNbwObserver.cancel(); glassNbwObserver=null; }
 		if(fragmentContainer!=null){
+			fragmentContainer.setHardwareBackdrop(null);
 			fragmentContainer.setCaptureListener(null);
 			fragmentContainer.setCaptureHeights(0, 0);
 		}
+		hardwareBackdrop=null;
+		if(liquidToolbarController!=null) liquidToolbarController.setHardwareBackdrop(null);
+		if(liquidNavigationController!=null) liquidNavigationController.setHardwareBackdrop(null);
+	}
+
+	private void resetHardwareGlass(){
+		if(hardwareBackdrop!=null) hardwareBackdrop.clear();
+	}
+
+	private void updateHardwareGlassSource(){
+		if(fragmentContainer!=null && usesHardwareGlass())
+			fragmentContainer.setHardwareBackdrop(parentActive && currentTab!=R.id.tab_map ? hardwareBackdrop : null);
+	}
+
+	private void startHardwareGlass(BackdropCaptureFrameLayout owner){
+		if(!parentActive || hardwareBackdrop!=null) return;
+		AccountSession session=AccountSessionManager.getInstance().tryGetAccount(accountID);
+		if(session==null) return;
+		var token=session.token;
+		String credential=token==null ? null : token.accessToken;
+		ContentAccessCoordinator access=ContentAccessCoordinator.applies(session) ? session.getContentAccessCoordinator() : null;
+		var nbw=session.getNBWForumOptionsRepository();
+		LiquidGlassStyle recordingStyle=liquidStyle;
+		int underlay=recordingStyle==LiquidGlassStyle.COLOROS ? colorOsGlassUnderlay(UiUtils.isDarkTheme()) : hyperOsGlassUnderlay(UiUtils.isDarkTheme());
+		NativeGlassBackdrop backdrop=new NativeGlassBackdrop(owner, underlay,
+				()->parentActive && currentTab!=R.id.tab_map && fragmentContainer==owner && liquidStyle==recordingStyle
+						&& GlobalUserPreferences.getActiveLiquidGlassStyle()==recordingStyle && !AppSecurity.isLocked()
+						&& AccountSessionManager.getInstance().getLastActiveAccount()==session && session.activated
+						&& session.token==token && token!=null && java.util.Objects.equals(credential,token.accessToken)
+						&& (access==null || !access.getSnapshot().withholdsContent())
+						&& getActivity()!=null && (getActivity().getWindow().getAttributes().flags
+								& android.view.WindowManager.LayoutParams.FLAG_SECURE)==0);
+		hardwareBackdrop=backdrop;
+		liquidNavigationController.setHardwareBackdrop(backdrop);
+		if(liquidToolbarController!=null) liquidToolbarController.setHardwareBackdrop(backdrop);
+		// Retire the display list as soon as a policy changes, before recording a fresh one.
+		if(access!=null) glassAccessObserver=access.observe(snapshot->backdrop.clear());
+		var confirmed=nbw.getSnapshot();
+		glassNbwObserver=nbw.observe(new java.util.function.Consumer<NBWForumOptionsRepository.Snapshot>(){
+			private long generation=confirmed.generation;
+			private boolean displayed=confirmed.canDisplayRemote;
+			@Override public void accept(NBWForumOptionsRepository.Snapshot value){
+				if(value.generation==generation && value.canDisplayRemote==displayed) return;
+				boolean retire=displayed && !value.canDisplayRemote;
+				generation=value.generation;
+				displayed=value.canDisplayRemote;
+				backdrop.clear();
+				if(retire && liquidToolbarController!=null) liquidToolbarController.closeMenu();
+			}
+		});
+		updateHardwareGlassSource();
 	}
 
 	private void disposeLiquidNavigation(){
@@ -806,13 +883,21 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 					return;
 				}
 				liquidHardwareVerified=true;
-				if(liquidNavigationController==null)
+				LiquidGlassStyle wantStyle=GlobalUserPreferences.getActiveLiquidGlassStyle();
+				boolean styleChanged=liquidStyle!=wantStyle;
+				liquidStyle=wantStyle;
+				if(liquidNavigationController==null || styleChanged)
 					createNavigationBar(LayoutInflater.from(getActivity()));
 				if(!GlobalUserPreferences.isIosLiquidNavigationEnabled() || liquidNavigationController==null)
 					return;
-				if(liquidToolbarController==null && homeTabFragment!=null)
+				if((liquidToolbarController==null || styleChanged) && homeTabFragment!=null)
 					createLiquidToolbar();
-				if(!GlobalUserPreferences.isIosLiquidNavigationEnabled())
+				if(usesHardwareGlass()){
+					startHardwareGlass(ownedContainer);
+					updateMapTabVisibility();
+					return;
+				}
+				if(!GlobalUserPreferences.isIosLiquidNavigationEnabled() || liquidCaptureStarted)
 					return;
 				HomeLiquidNavigationController ownedNavigation=liquidNavigationController;
 				HomeLiquidToolbarController ownedToolbar=liquidToolbarController;
@@ -846,7 +931,7 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 
 		Account self=AccountSessionManager.getInstance().getAccount(accountID).self;
 		if(GlobalUserPreferences.isIosLiquidNavigationEnabled() && liquidHardwareVerified){
-			liquidNavigationController=new HomeLiquidNavigationController(getActivity(), currentTab, self.avatar, this::onTabSelected, this::onTabLongClick);
+			liquidNavigationController=new HomeLiquidNavigationController(getActivity(), currentTab, self.avatar, this::onTabSelected, this::onTabLongClick, liquidStyle);
 			navigationHost.addView(liquidNavigationController.getView(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 		}
 		if(liquidNavigationController==null){
@@ -891,8 +976,10 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 				homeTabFragment::onLiquidTimelineSelected,
 				homeTabFragment::onLiquidNewPosts,
 				homeTabFragment::onLiquidCompose,
-				homeTabFragment::onLiquidMenuItem
+				homeTabFragment::onLiquidMenuItem,
+				liquidStyle
 		);
+		liquidToolbarController.setHardwareBackdrop(hardwareBackdrop);
 
 		liquidToolbarController.setComposeMenu(composeMenuItems(getActivity()));
 
@@ -993,10 +1080,10 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 			return;
 		boolean liquid=GlobalUserPreferences.isIosLiquidNavigationEnabled() && liquidNavigationController!=null;
 		int topHeight=0;
-		if(liquid && liquidCaptureStarted && toolbarHost!=null && toolbarHost.getVisibility()==View.VISIBLE && currentTab==R.id.tab_home && liquidToolbarController!=null)
+		if(liquidStyle==LiquidGlassStyle.IOS && liquid && liquidCaptureStarted && toolbarHost!=null && toolbarHost.getVisibility()==View.VISIBLE && currentTab==R.id.tab_home && liquidToolbarController!=null)
 			topHeight=topSystemInset+V.dp(homeToolbarCaptureHeightDp(liquidToolbarMenuOpen));
 		int bottomHeight=navigationHost==null ? 0 : navigationHost.getHeight();
-		fragmentContainer.setCaptureHeights(topHeight, liquid && liquidCaptureStarted ? bottomHeight : 0);
+		fragmentContainer.setCaptureHeights(topHeight, liquidStyle==LiquidGlassStyle.IOS && liquid && liquidCaptureStarted ? bottomHeight : 0);
 		if(homeTabFragment!=null)
 			homeTabFragment.setLiquidNavBottomInset(liquid ? bottomHeight : 0);
 	}

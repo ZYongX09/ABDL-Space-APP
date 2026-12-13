@@ -1,0 +1,14 @@
+Miuix HyperOS glass — adapted Android source
+Copyright 2026, compose-miuix-ui contributors
+
+Upstream: https://github.com/compose-miuix-ui/miuix
+Source base version: 0.9.5
+Revision: d15a2e270566cab3c5348e2439f9404f3a00681a
+
+Ported from the blur, material and glass modules. Sources retain the upstream
+copyright and Apache-2.0 headers. ABDL Space relocates the packages, specializes
+platform bindings for Android, adapts the components to the application's
+Compose version, and bridges its native View and overlay hosts. This is not
+the independently linked Miuix 0.9.3 library or the AndroidLiquidGlass port.
+
+Licensed under the Apache License, Version 2.0 (see miuix-hyperos-LICENSE.txt).

@@ -25,6 +25,14 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.dp
 import org.joinmastodon.android.GlobalUserPreferences
+import org.joinmastodon.android.GlobalUserPreferences.LiquidGlassStyle
+import org.joinmastodon.android.ui.glass.coloros.colorOsColors
+import org.joinmastodon.android.ui.glass.coloros.colorOsFloatingMaterial
+import org.joinmastodon.android.ui.glass.coloros.colorOsFloatingShadow
+import org.joinmastodon.android.ui.glass.coloros.colorOsPopupMaterial
+import org.joinmastodon.android.ui.glass.coloros.effect.materialStroke
+import org.joinmastodon.android.ui.glass.coloros.effect.MaterialStrokePresets
+import org.joinmastodon.android.ui.glass.coloros.shader.ProvideColorOsShaderCache
 import org.joinmastodon.android.R
 import org.joinmastodon.android.ui.map.MapGlassPolicy
 import org.joinmastodon.android.ui.utils.UiUtils
@@ -32,6 +40,11 @@ import org.joinmastodon.android.ui.utils.UiUtils.isDarkTheme
 import org.joinmastodon.android.ui.compose.navigation.liquid.iosIndicatorSpecular
 import org.joinmastodon.android.ui.compose.navigation.liquid.lens
 import org.joinmastodon.android.ui.compose.navigation.liquid.vibrancy
+import org.joinmastodon.android.ui.glass.hyperos.WindowBitmapBackdrop
+import org.joinmastodon.android.ui.glass.hyperos.glass.glassPanel
+import org.joinmastodon.android.ui.glass.hyperos.material.GlassEdgeStrokes
+import org.joinmastodon.android.ui.glass.hyperos.material.GlassMaterials
+import org.joinmastodon.android.ui.glass.hyperos.material.GlassShape
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.blur
 import top.yukonga.miuix.kmp.blur.drawBackdrop
@@ -39,6 +52,8 @@ import top.yukonga.miuix.kmp.blur.drawBackdrop
 /** Native map samples never include the overlay itself. Content remains fully opaque. */
 class MapGlassSurface(context: Context, private val radiusDp: Int, private val largePanel: Boolean, private val fillAlphaOverride: Float = -1f) {
 	private val backdrop = ViewBitmapBackdrop()
+	private val hyperOsBackdrop = WindowBitmapBackdrop()
+	private var style by mutableStateOf(GlobalUserPreferences.getActiveLiquidGlassStyle())
 	private var cornerRadiusDp by mutableStateOf(radiusDp.toFloat())
 	private var sampleReady by mutableStateOf(false)
 	private var hardware by mutableStateOf(false)
@@ -60,11 +75,27 @@ class MapGlassSurface(context: Context, private val radiusDp: Int, private val l
 		backdrop.updateOriginInWindow(mapOrigin)
 		sampleReady = bitmap != null && !bitmap.isRecycled
 		hardware = view.isHardwareAccelerated
-		backdrop.update(if (sampleReady) bitmap else null)
+		style = GlobalUserPreferences.getActiveLiquidGlassStyle()
+		if (style == LiquidGlassStyle.HYPEROS || style == LiquidGlassStyle.COLOROS) {
+			// All map panels replay the same SDK snapshot; no per-panel TextureView reads.
+			val source = sampleSourceView
+			hyperOsBackdrop.update(bitmap, mapOrigin, source?.width ?: bitmap?.width ?: 0, source?.height ?: bitmap?.height ?: 0)
+			backdrop.update(null)
+		} else {
+			hyperOsBackdrop.update(null, mapOrigin, 0, 0)
+			backdrop.update(if (sampleReady) bitmap else null)
+		}
 	}
 	fun setCornerRadius(radiusDp: Float) { cornerRadiusDp = radiusDp.coerceAtLeast(0f) }
 	fun setSampleSource(source: View?) { sampleSourceView = source; backdrop.updateSampleSource(source) }
-	fun dispose() { sampleReady = false; sampleSourceView = null; backdrop.updateSampleSource(null); backdrop.update(null); view.disposeComposition() }
+	fun dispose() {
+		sampleReady = false
+		sampleSourceView = null
+		backdrop.updateSampleSource(null)
+		backdrop.update(null)
+		hyperOsBackdrop.update(null, mapOrigin, 0, 0)
+		view.disposeComposition()
+	}
 
 	@Composable
 	private fun Surface() {
@@ -77,6 +108,31 @@ class MapGlassSurface(context: Context, private val radiusDp: Int, private val l
 			liquid -> MapGlassPolicy.liquidSurfaceAlpha(darkTheme, largePanel)
 			else -> MapGlassPolicy.surfaceAlpha(false, largePanel)
 		})
+		if (liquid && style == LiquidGlassStyle.COLOROS) {
+			ProvideColorOsShaderCache {
+				val colors = colorOsColors(darkTheme)
+				val radius = cornerRadiusDp.dp
+				val source = hyperOsBackdrop.colorOs
+				Box(Modifier.fillMaxSize().then(if (largePanel) {
+					Modifier.colorOsPopupMaterial(source, colors, radius)
+						.materialStroke(MaterialStrokePresets.popup(darkTheme), radius)
+				} else Modifier.colorOsFloatingShadow(radius).colorOsFloatingMaterial(source, darkTheme, radius)))
+			}
+			return
+		}
+		if (liquid && style == LiquidGlassStyle.HYPEROS) {
+			val glassShape = remember(cornerRadiusDp) { GlassShape(cornerRadiusDp.dp) }
+			val material = if (largePanel) GlassMaterials.popupViewGlass(darkTheme) else GlassMaterials.puredThinGlass(darkTheme)
+			Box(Modifier.fillMaxSize().glassPanel(
+				backdrop = hyperOsBackdrop.takeIf { it.backdropBoundsInWindow != null },
+				shape = glassShape,
+				material = material,
+				stroke = if (darkTheme) GlassEdgeStrokes.SmallDark else GlassEdgeStrokes.SmallLight,
+				shading = false,
+				fallback = Modifier.background(if (darkTheme) Color(0xFF2C2C2C) else Color.White, shape),
+			))
+			return
+		}
 		if (liquid && sampleSourceView != null && hardware) {
 			// Real-time glass: recompose per frame so drawBackdrop reads the live map texture,
 			// exactly like the home glass over scrolling content.

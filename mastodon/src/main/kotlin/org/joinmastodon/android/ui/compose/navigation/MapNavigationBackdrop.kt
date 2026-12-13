@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.Density
+import org.joinmastodon.android.ui.glass.hyperos.WindowBitmapBackdrop
+import org.joinmastodon.android.ui.glass.hyperos.blur.Backdrop as HyperOsBackdrop
 import top.yukonga.miuix.kmp.blur.Backdrop
 import kotlin.math.round
 import kotlin.math.roundToInt
@@ -26,6 +28,10 @@ import kotlin.math.roundToInt
 internal class MapNavigationBackdrop : Backdrop {
     private var source by mutableStateOf<View?>(null)
     private var snapshot by mutableStateOf<Bitmap?>(null)
+    // The OEM styles consume the existing SDK snapshot, not the iOS live readback.
+    private val sdkBackdrop = WindowBitmapBackdrop()
+    val colorOs get() = sdkBackdrop.colorOs
+    val hyperOs: HyperOsBackdrop? get() = sdkBackdrop.takeIf { it.backdropBoundsInWindow != null }
     private var liveSource: TextureView? = null
     private var liveBitmap: Bitmap? = null
     private var captureBuffer: Bitmap? = null
@@ -43,6 +49,7 @@ internal class MapNavigationBackdrop : Backdrop {
         if (source !== mapView) clearLiveFrame()
         source = mapView
         snapshot = bitmap?.takeUnless { it.isRecycled }
+        sdkBackdrop.update(mapView, snapshot)
         generation++
     }
 
@@ -84,6 +91,7 @@ internal class MapNavigationBackdrop : Backdrop {
     fun clear() {
         source = null
         snapshot = null
+        sdkBackdrop.update(null, null)
         clearLiveFrame()
         // Never recycle a bitmap potentially retained by a recorded graphics layer.
         captureBuffer = null

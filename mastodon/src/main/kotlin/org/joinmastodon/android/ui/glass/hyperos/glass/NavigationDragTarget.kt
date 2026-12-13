@@ -1,0 +1,60 @@
+// Copyright 2026, compose-miuix-ui contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package org.joinmastodon.android.ui.glass.hyperos.glass
+
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.ui.geometry.Offset
+import kotlin.math.abs
+
+/** Unscaled drag-target bounds, in pixels, before the indicator's press transform. */
+internal data class NavigationDragTarget(
+    val left: Float,
+    val right: Float,
+    val following: Boolean,
+    val movingRight: Boolean,
+) {
+    val leftSpring: SpringSpec<Float>
+        get() = if (following) GlassMotion.navDragFollow() else GlassMotion.edgeSpring(!movingRight)
+
+    val rightSpring: SpringSpec<Float>
+        get() = if (following) GlassMotion.navDragFollow() else GlassMotion.edgeSpring(movingRight)
+}
+
+/**
+ * Computes same-item drag-trail and cross-item edge-spring targets.
+ * The 60px trail cap is intentionally not density-scaled; the rendered edge is clamped separately
+ * so the spring stays alive and can still stretch on its trailing side.
+ */
+internal fun navigationDragTarget(
+    left: Float,
+    width: Float,
+    minLeft: Float,
+    maxRight: Float,
+    delta: Float,
+    changedItem: Boolean,
+): NavigationDragTarget {
+    val start = left.coerceIn(minLeft, (maxRight - width).coerceAtLeast(minLeft))
+    val end = start + width
+    val trail = if (changedItem) 0f else (abs(delta) * 4f).coerceAtMost(60f)
+    return NavigationDragTarget(
+        left = if (delta > 0f && end < maxRight) start - trail else start,
+        right = if (delta < 0f && start > minLeft) end + trail else end,
+        following = !changedItem,
+        movingRight = delta > 0f,
+    )
+}
+
+/** Limits rendered edges to the outermost items without stopping the underlying spring. */
+internal fun navigationIndicatorBounds(
+    left: Float,
+    right: Float,
+    containerWidth: Float,
+    inset: Float,
+    endInset: Float = inset,
+): Offset {
+    val min = inset.coerceIn(0f, containerWidth.coerceAtLeast(0f) / 2f)
+    val max = (containerWidth - endInset.coerceAtLeast(0f)).coerceAtLeast(min)
+    val start = left.coerceIn(min, max)
+    return Offset(start, right.coerceIn(start, max))
+}

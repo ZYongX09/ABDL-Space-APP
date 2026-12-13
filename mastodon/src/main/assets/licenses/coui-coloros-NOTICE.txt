@@ -1,0 +1,16 @@
+COUI ColorOS glass (adapted Android source; no COUI binary dependency)
+Copyright 2026, compose-coui-ui contributors
+Contains adaptations of Miuix by YuKongA and the compose-miuix-ui contributors.
+
+COUI source version: 2.1.0
+Source revision: 2a6ac5478295fee5f086f66da18f5ef770dd430f
+https://github.com/suqi8/coui/tree/2a6ac5478295fee5f086f66da18f5ef770dd430f
+https://github.com/compose-miuix-ui/miuix
+
+Adapted files carry their origin and applicable copyright/SPDX headers. Common
+COUI source is adapted to the Android Compose hosts, the app's own icons and
+app-owned backdrop sources. The ShadowEdge, SpotLight and squircle shaders
+are included as distributed in this COUI revision, with the original source
+attribution retained. No separate vendor SDK or ColorOS system icon/asset
+bundle is included. The upstream Apache License 2.0 is reproduced in
+coui-coloros-LICENSE.txt.
