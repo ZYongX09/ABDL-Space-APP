@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="qq_group_directory_clear_search">Clear search</string>
+	<string name="qq_group_directory_more_regions">Show more regions</string>
+	<string name="qq_group_directory_fewer_regions">Show fewer regions</string>
+</resources>

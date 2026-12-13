@@ -113,7 +113,7 @@ public final class HomeTimelineSnapshot{
 				|| status.mediaAttachments==null || status.mentions==null || status.tags==null || status.emojis==null
 				|| status.visibility!=StatusPrivacy.PUBLIC && status.visibility!=StatusPrivacy.UNLISTED
 				|| status.advertisement!=null || status.friendRequest!=null || status.friendCard!=null
-				|| status.novel!=null || status.albumUpdate!=null || status.account.moved!=null) return false;
+				|| status.novel!=null || status.qqGroup!=null || status.albumUpdate!=null || status.account.moved!=null) return false;
 		if(depth==0 && status.containsNBWRemoteContent()) return false;
 		if(status.reblog!=null && !safe(status.reblog,depth+1)) return false;
 		return status.quote==null || status.quote.quotedStatus==null || safe(status.quote.quotedStatus,depth+1);

@@ -44,6 +44,7 @@ import org.joinmastodon.android.GlobalUserPreferences;
 import org.joinmastodon.android.MainActivity;
 import org.joinmastodon.android.R;
 import org.joinmastodon.android.api.requests.announcements.GetAnnouncements;
+import org.joinmastodon.android.api.requests.qqgroups.QQGroupRequest;
 import org.joinmastodon.android.api.requests.tags.GetFollowedTags;
 import org.joinmastodon.android.api.session.AccountSession;
 import org.joinmastodon.android.api.session.AccountSessionManager;
@@ -54,6 +55,7 @@ import org.joinmastodon.android.events.ListDeletedEvent;
 import org.joinmastodon.android.events.ListUpdatedEvent;
 import org.joinmastodon.android.events.SelfUpdateStateChangedEvent;
 import org.joinmastodon.android.fragments.friendcards.MyFriendCardsFragment;
+import org.joinmastodon.android.fragments.qqgroups.QQGroupDirectoryFragment;
 import org.joinmastodon.android.fragments.settings.SettingsMainFragment;
 import org.joinmastodon.android.googleservices.barcodescanner.Barcode;
 import org.joinmastodon.android.googleservices.barcodescanner.BarcodeScanner;
@@ -631,6 +633,7 @@ public class HomeTabFragment extends MastodonToolbarFragment implements Scrollab
 		overflowPopup.inflate(R.menu.home_overflow);
 		announcements = m.findItem(R.id.announcements);
 		settings = m.findItem(R.id.settings);
+		m.findItem(R.id.qq_groups).setVisible(canOpenQQGroups());
 		hashtagsMenu = m.findItem(R.id.hashtags).getSubMenu();
 		listsMenu = m.findItem(R.id.lists).getSubMenu();
 
@@ -778,6 +781,8 @@ public class HomeTabFragment extends MastodonToolbarFragment implements Scrollab
 		root.add(new HomeToolbarMenuItem(R.id.announcements, getString(R.string.sk_announcements), R.drawable.ic_fluent_megaphone_24_regular));
 		root.add(new HomeToolbarMenuItem(R.id.edit_timelines, getString(R.string.sk_edit_timelines), R.drawable.ic_fluent_edit_24_regular));
 		root.add(new HomeToolbarMenuItem(R.id.novel, getString(R.string.novel), R.drawable.ic_novel_rebuilt));
+		if(canOpenQQGroups())
+			root.add(new HomeToolbarMenuItem(R.id.qq_groups, getString(R.string.qq_groups), R.drawable.ic_fluent_people_community_24_regular));
 		root.add(new HomeToolbarMenuItem(R.id.scan_qr, getString(R.string.scan_qr), R.drawable.ic_fluent_scan_24_regular));
 		if(!listItems.isEmpty())
 			root.add(new HomeToolbarMenuItem(R.id.lists, getString(R.string.sk_your_lists), R.drawable.ic_fluent_people_24_regular));
@@ -843,6 +848,10 @@ public class HomeTabFragment extends MastodonToolbarFragment implements Scrollab
 			openQrScanner();
 			return;
 		}
+		if(id==R.id.qq_groups){
+			openQQGroups();
+			return;
+		}
 		if(id==R.id.compose_post || id==R.id.compose_friend_request || id==R.id.compose_friend_card || id==R.id.compose_album || id==R.id.compose_novel){
 			openComposeAction(id);
 			return;
@@ -894,6 +903,18 @@ public class HomeTabFragment extends MastodonToolbarFragment implements Scrollab
 		int visible=visibleTimelineIndices.indexOf(i);
 		if(visible<0) return;
 		pager.setCurrentItem(visible, smooth);
+	}
+
+	private boolean canOpenQQGroups(){
+		AccountSessionManager sessions=AccountSessionManager.getInstance();
+		return accountID.equals(sessions.getLastActiveAccountID()) && QQGroupRequest.isSupported(sessions.tryGetAccount(accountID));
+	}
+
+	private void openQQGroups(){
+		if(getActivity()==null || !canOpenQQGroups()) return;
+		Bundle args=new Bundle();
+		args.putString("account", accountID);
+		Nav.go(getActivity(), QQGroupDirectoryFragment.class, args);
 	}
 
 	private void openTimelineEditor(){
@@ -949,6 +970,8 @@ public class HomeTabFragment extends MastodonToolbarFragment implements Scrollab
 			openTimelineEditor();
 		} else if (id == R.id.novel) {
 			startActivity(NovelAppActivity.intent(getActivity(), accountID));
+		} else if (id == R.id.qq_groups) {
+			openQQGroups();
 		} else if ((list = listItems.get(id)) != null) {
 			args.putString("listID", list.id);
 			args.putString("listTitle", list.title);

@@ -85,6 +85,11 @@ public class Status extends BaseModel implements DisplayItemsParent, Searchable 
 	@SerializedName("novel")
 	@com.google.gson.annotations.JsonAdapter(NovelAttachment.Deserializer.class)
 	@Nullable public NovelAttachment novel;
+	/** Reviewed QQ group card. Invalid projections are ignored rather than dropping the post. */
+	@SerializedName("qq_group")
+	@com.google.gson.annotations.JsonAdapter(QQGroupAttachment.Deserializer.class)
+	@org.parceler.Transient
+	@Nullable public QQGroupAttachment qqGroup;
 		@SerializedName("album_update")
 		public org.joinmastodon.android.model.albums.AlbumModels.AlbumUpdate albumUpdate;
 

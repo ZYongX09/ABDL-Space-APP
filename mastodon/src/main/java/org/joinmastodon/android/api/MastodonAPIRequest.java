@@ -13,6 +13,7 @@ import org.joinmastodon.android.BuildConfig;
 import org.joinmastodon.android.api.session.AccountSession;
 import org.joinmastodon.android.api.session.AccountSessionManager;
 import org.joinmastodon.android.api.session.ContentAccessCoordinator;
+import org.joinmastodon.android.api.session.NBWPresentationOwner;
 import org.joinmastodon.android.model.BaseModel;
 import org.joinmastodon.android.model.Token;
 
@@ -58,6 +59,8 @@ public abstract class MastodonAPIRequest<T> extends APIRequest<T>{
 	private final org.joinmastodon.android.api.session.NBWForumOptionsRepository.Cancelable remoteCancellation=this::cancel;
 	private long remoteGeneration=-1, rejectedGeneration=-1;
 	private boolean nbwRemoteRequest;
+	private NBWPresentationOwner nbwRequestOwner;
+	private String nbwCredential;
 	private boolean callbackDelivered;
 	private org.joinmastodon.android.api.session.ContentAccessCoordinator.Owner contentOwner;
 	private boolean protectedContent;
@@ -118,6 +121,13 @@ public abstract class MastodonAPIRequest<T> extends APIRequest<T>{
 		if(nbwCancellationCleanup!=null) nbwCancellationCleanup.run();
 	}
 
+	/** Authenticated NBW metadata must not attach itself to a replacement session at exec time. */
+	public MastodonAPIRequest<T> bindNBWSession(AccountSession session){
+		nbwRequestOwner=new NBWPresentationOwner(session);
+		nbwCredential=nbwRequestOwner.authorizationToken();
+		return this;
+	}
+
 	private boolean guardNBW(AccountSession session){
 		String urlPath=getURL().getPath();
 		// These legacy auth/recommendation flows must never be used by the new native client.
@@ -126,17 +136,32 @@ public abstract class MastodonAPIRequest<T> extends APIRequest<T>{
 			return false;
 		}
 		nbwRemoteRequest=urlPath!=null && (urlPath.contains("/nbw_") || urlPath.endsWith("/timelines/nbw")
-				|| urlPath.endsWith("/nbw/authorization/start"));
+				|| urlPath.endsWith("/nbw/authorization/start") || urlPath.endsWith("/nbw/fallback-consent"));
+		if(nbwRequestOwner==null && nbwRemoteRequest && session!=null) bindNBWSession(session);
+		if(nbwRequestOwner!=null && !hasOriginalSession()){
+			rejectRemoteWork();
+			return false;
+		}
 		if(!nbwRemoteRequest) return true;
 		if(session==null){ onError(new MastodonErrorResponse.SilentNBWError("NBW unavailable", 503, null)); return false; }
 		remoteRepository=session.getNBWForumOptionsRepository();
 		rejectedGeneration=remoteRepository.getSnapshot().generation;
-		remoteGeneration=remoteRepository.registerRemote(remoteCancellation, !"GET".equals(method));
+		remoteGeneration=remoteRepository.registerRemote(remoteCancellation, isNBWWrite());
 		if(remoteGeneration<0){ onError(new MastodonErrorResponse.SilentNBWError("NBW unavailable", 503, null)); return false; }
 		return true;
 	}
-	private boolean hasOriginalSession(){ return account!=null && AccountSessionManager.getInstance().tryGetAccount(account.getID())==account; }
-	boolean acceptsRemoteResponse(){ return !nbwRemoteRequest || remoteRepository!=null && hasOriginalSession() && remoteRepository.isCurrentRemote(remoteGeneration); }
+	private boolean isNBWWrite(){ return !"GET".equals(method); }
+	private boolean hasOriginalSession(){ return nbwRequestOwner!=null && account==nbwRequestOwner.session && nbwRequestOwner.allowsContent(); }
+	boolean acceptsRemoteResponse(){
+		return (nbwRequestOwner==null || hasOriginalSession()) && (!nbwRemoteRequest
+				|| remoteRepository!=null && remoteRepository.isCurrentRemote(remoteGeneration,isNBWWrite()));
+	}
+	String authorizationToken(AccountSession session){
+		if(nbwRequestOwner!=null) return nbwCredential;
+		Token selected=session==null ? token : session.token;
+		return selected==null ? null : selected.accessToken;
+	}
+	void rejectRemoteWork(){ uiThreadHandler.post(this::completeCancellationOnUiThread); }
 
 	public MastodonAPIRequest(HttpMethod method, String path, Class<T> respClass){
 		this.path=path;
@@ -320,7 +345,10 @@ public abstract class MastodonAPIRequest<T> extends APIRequest<T>{
 			// Recheck at actual UI delivery, including cancellation while an error body is read.
 			uiThreadHandler.post(()->{
 				if(callbackDelivered) return;
-				if(canceled || !acceptsContentError(err)){ callbackDelivered=true; onRequestDone(); return; }
+					if(canceled || !acceptsRemoteResponse() || !acceptsContentError(err)){
+						completeCancellationOnUiThread();
+						return;
+					}
 				callbackDelivered=true;
 				onRequestDone();
 				if(callback!=null) callback.onError(err);
@@ -338,9 +366,9 @@ public abstract class MastodonAPIRequest<T> extends APIRequest<T>{
 			finishRemote();
 			onRequestDone();
 			if(callback!=null){
-				if(this instanceof org.joinmastodon.android.api.requests.timelines.GetNBWTimeline && err instanceof MastodonErrorResponse response)
-					callback.onError(new MastodonErrorResponse.SilentNBWError("NBW operation unavailable",response.httpStatus,null));
-				else callback.onError(new MastodonErrorResponse.SilentNBWError("NBW operation unavailable",0,null));
+				// Retain only the status for callers deciding whether this resource was withdrawn.
+				int code=err instanceof MastodonErrorResponse response ? response.httpStatus : 0;
+				callback.onError(new MastodonErrorResponse.SilentNBWError("NBW operation unavailable",code,null));
 			}
 		});
 	}
@@ -354,7 +382,10 @@ public abstract class MastodonAPIRequest<T> extends APIRequest<T>{
 			// Validate at the actual UI callback, after any captured policy header has closed the gate.
 			uiThreadHandler.post(()->{
 				if(callbackDelivered) return;
-				if(canceled || !acceptsContentDelivery()){ callbackDelivered=true; onRequestDone(); return; }
+				if(canceled || !acceptsRemoteResponse() || !acceptsContentDelivery()){
+					completeCancellationOnUiThread();
+					return;
+				}
 				callbackDelivered=true;
 				onRequestDone();
 				if(callback!=null) callback.onSuccess(resp);

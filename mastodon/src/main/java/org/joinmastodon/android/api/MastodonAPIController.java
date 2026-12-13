@@ -143,19 +143,14 @@ public class MastodonAPIController{
 		}
 		thread.postRunnable(()->{
 			try{
-				if(req.canceled || !req.acceptsRemoteResponse())
-					return;
+				if(req.canceled) return;
+				if(!req.acceptsRemoteResponse()){ req.rejectRemoteWork(); return; }
 				if(!req.contentDispatchAllowed()){ Log.w(TAG, "content_access_blocked_dispatch "+req.getMethod()+" "+diagPath(req)); req.onError(org.joinmastodon.android.api.session.ContentAccessCoordinator.blockedError()); return; }
 				Request.Builder builder=new Request.Builder()
 						.url(req.getURL().toString())
 						.method(req.getMethod(), req.getRequestBody());
 
-				String token=null;
-				if(session!=null)
-					token=session.token.accessToken;
-				else if(req.token!=null)
-					token=req.token.accessToken;
-
+				String token=req.authorizationToken(session);
 				if(token!=null)
 					builder.header("Authorization", "Bearer "+token);
 
@@ -174,13 +169,19 @@ public class MastodonAPIController{
 						.header("X-App-Version-Code", String.valueOf(BuildConfig.VERSION_CODE))
 						.header("X-ABDL-NBW-Protocol", "2")
 						.header("X-ABDL-App-AI", "1");
+				if(org.joinmastodon.android.api.session.ContentAccessCoordinator.isFirstParty(req.getURL())
+						&& (req.getURL().getPath().startsWith("/api/v1/") || req.getURL().getPath().startsWith("/api/v2/")))
+					builder.header("X-ABDL-QQ-Groups", "1");
 
-					if(req.contentOwner()!=null) builder.tag(org.joinmastodon.android.api.session.ContentAccessCoordinator.Owner.class,req.contentOwner());
-					Request hreq=builder.build();
-					OkHttpClient selectedClient=req.requiresSystemTrust() ? systemTrustSensitiveHttpClient : req.isSensitiveRequest() ? sensitiveHttpClient : httpClient;
-					Call call=selectedClient.newCall(hreq);
+				if(req.contentOwner()!=null) builder.tag(org.joinmastodon.android.api.session.ContentAccessCoordinator.Owner.class,req.contentOwner());
+				Request hreq=builder.build();
+				if(req.canceled) return;
+				if(!req.acceptsRemoteResponse() || !req.contentDispatchAllowed()){ req.rejectRemoteWork(); return; }
+				OkHttpClient selectedClient=req.requiresSystemTrust() ? systemTrustSensitiveHttpClient : req.isSensitiveRequest() ? sensitiveHttpClient : httpClient;
+				Call call=selectedClient.newCall(hreq);
 
 				synchronized(req){
+					if(req.canceled) return;
 					req.okhttpCall=call;
 				}
 				if(req.timeout>0){
@@ -208,6 +209,8 @@ public class MastodonAPIController{
 					public void onResponse(@NonNull Call call, @NonNull Response response) throws IOException{
 						if(req.canceled || !req.acceptsRemoteResponse()){
 							response.close();
+							synchronized(req){ if(req.okhttpCall==call) req.okhttpCall=null; }
+							req.rejectRemoteWork();
 							return;
 						}
 						req.captureContentAccessHeader(response);
@@ -296,7 +299,7 @@ public class MastodonAPIController{
 									if(error==null) Log.w(TAG, "http_error "+req.getMethod()+" "+diagPath(req)+" status="+response.code());
 									if(error!=null) req.onError(error);
 									else req.onError("HTTP "+response.code(), response.code(), null);
-								}
+								}else if(!req.canceled) req.rejectRemoteWork();
 							}
 						}catch(Exception x){
 							if(req.responseByteLimit()>0){ req.onError("Invalid NBW metadata response",response.code(),null); return; }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="qq_group_detail_removed">此群聊疑似已被封禁</string>
+	<string name="qq_group_detail_unavailable">QQ 群页面暂不可用，请稍后重试。</string>
+	<string name="qq_group_detail_retry">重试</string>
+	<string name="qq_group_detail_back">返回</string>
+	<string name="qq_group_detail_open_qq">打开 QQ</string>
+	<string name="qq_group_detail_qq_missing">未安装 QQ</string>
+	<string name="qq_group_detail_qq_failed">无法打开 QQ</string>
+	<string name="qq_group_detail_account_unavailable">当前账号不可用，请返回后重试。</string>
+</resources>

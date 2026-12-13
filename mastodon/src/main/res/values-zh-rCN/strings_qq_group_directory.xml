@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="qq_group_directory_clear_search">清除搜索</string>
+	<string name="qq_group_directory_more_regions">展开更多地区</string>
+	<string name="qq_group_directory_fewer_regions">收起更多地区</string>
+</resources>

@@ -23,10 +23,11 @@ public final class NBWEndpointsRepository{
 	public interface Transport{ NBWForumOptionsRepository.Cancelable load(NBWForumOptionsRepository.Result<NBWEndpoints> result); }
 	public static final class Snapshot{
 		public final NBWEndpoints endpoints;
-		public final long generation;
+		public final long generation, leaseEpoch, confirmation;
 		public final boolean loading, fresh, refreshFailed;
-		Snapshot(NBWEndpoints endpoints,long generation,boolean loading,boolean fresh,boolean refreshFailed){
-			this.endpoints=endpoints; this.generation=generation; this.loading=loading; this.fresh=fresh; this.refreshFailed=refreshFailed;
+		Snapshot(NBWEndpoints endpoints,long generation,long leaseEpoch,long confirmation,boolean loading,boolean fresh,boolean refreshFailed){
+			this.endpoints=endpoints; this.generation=generation; this.leaseEpoch=leaseEpoch; this.confirmation=confirmation;
+			this.loading=loading; this.fresh=fresh; this.refreshFailed=refreshFailed;
 		}
 		public boolean canRead(){ return fresh && endpoints!=null && endpoints.canRead(); }
 		public boolean canWrite(){ return fresh && endpoints!=null && endpoints.canWrite(); }
@@ -51,9 +52,10 @@ public final class NBWEndpointsRepository{
 	private final Set<Consumer<Snapshot>> observers=new HashSet<>();
 	private final ArrayList<Consumer<Snapshot>> waiters=new ArrayList<>();
 	private NBWEndpoints endpoints;
-	private long generation=1, expiresAt, retryAfter;
+	private long generation=1, leaseEpoch=1, confirmation, expiresAt, retryAfter;
 	private boolean loading;
 	private final Set<Object> foregroundOwners=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+	private static final long MAX_RENEWAL_LEAD_MS=5000;
 	private final Runnable expiry=()->refreshNow();
 	private final Runnable deadline=this::onDeadline;
 	private void onDeadline(){
@@ -62,16 +64,21 @@ public final class NBWEndpointsRepository{
 	}
 	private void scheduleLocked(){
 		handler.removeCallbacks(expiry); handler.removeCallbacks(deadline);
-		if(foregroundOwners.isEmpty() || observers.isEmpty()) return;
-		long remaining=expiresAt-clock.getAsLong();
+		if(observers.isEmpty()) return;
+		long now=clock.getAsLong(), remaining=expiresAt-now;
+		// Background playback still needs to hear a hard deadline, but never starts a poll.
+		if(endpoints!=null && remaining>0) handler.postDelayed(deadline,remaining);
+		if(foregroundOwners.isEmpty()) return;
 		if(endpoints!=null && remaining>0){
-			handler.postDelayed(deadline,remaining);
-			if(!loading) handler.postDelayed(expiry,Math.max(1,Math.max(remaining-1000,retryAfter-clock.getAsLong())));
-		}else if(!loading) handler.postDelayed(expiry,30000);
+			// Leave time for both discovery and its authenticated capability read. A short
+			// server TTL still gets a bounded lead, not a tight renewal loop.
+			long lead=Math.min(MAX_RENEWAL_LEAD_MS,endpoints.ttlSeconds*1000L/5);
+			if(!loading) handler.postDelayed(expiry,Math.max(1,Math.max(remaining-lead,retryAfter-now)));
+		}else if(!loading) handler.postDelayed(expiry,Math.max(1,retryAfter==0 ? 30000 : retryAfter-now));
 	}
 
 	public NBWEndpointsRepository(Transport transport,LongSupplier clock,Consumer<Runnable> dispatch){ this.transport=transport; this.clock=clock; this.dispatch=dispatch; }
-	public synchronized Snapshot getSnapshot(){ return new Snapshot(endpoints,generation,loading,endpoints!=null && clock.getAsLong()<expiresAt,retryAfter!=0); }
+	public synchronized Snapshot getSnapshot(){ return new Snapshot(endpoints,generation,leaseEpoch,confirmation,loading,endpoints!=null && clock.getAsLong()<expiresAt,retryAfter!=0); }
 	public NBWForumOptionsRepository.Cancelable observe(Consumer<Snapshot> observer){
 		Snapshot snapshot;
 		synchronized(this){ observers.add(observer); snapshot=getSnapshot(); scheduleLocked(); }
@@ -93,7 +100,7 @@ public final class NBWEndpointsRepository{
 		synchronized(this){ added=foregroundOwners.add(owner); }
 		if(added) refreshNow();
 	}
-	public synchronized void leaveForeground(Object owner){ foregroundOwners.remove(owner); if(foregroundOwners.isEmpty()){ handler.removeCallbacks(expiry); handler.removeCallbacks(deadline); } }
+	public synchronized void leaveForeground(Object owner){ foregroundOwners.remove(owner); if(foregroundOwners.isEmpty()) handler.removeCallbacks(expiry); }
 	public void refreshIfExpired(){
 		synchronized(this){ if(getSnapshot().fresh || clock.getAsLong()<retryAfter) return; }
 		refreshNow();
@@ -122,13 +129,18 @@ public final class NBWEndpointsRepository{
 			// Failed discovery keeps the last route as metadata only. It neither extends the
 			// strict request lease nor manufactures a route-generation change.
 			if(value!=null){
-				if(!java.util.Objects.equals(endpoints,value)) generation++;
+				long now=clock.getAsLong();
+				boolean changed=!java.util.Objects.equals(endpoints,value);
+				if(changed) generation++;
+				// Detect a gap even if the expiry Runnable was not delivered (background or busy UI).
+				if(changed || now>=expiresAt) leaseEpoch++;
+				confirmation++;
 				endpoints=value;
-				expiresAt=clock.getAsLong()+value.ttlSeconds*1000L;
+				expiresAt=now+value.ttlSeconds*1000L;
 			}
 			loading=false; retryAfter=value==null ? clock.getAsLong()+30000 : 0;
 			callbacks=new ArrayList<>(waiters); waiters.clear(); snapshot=getSnapshot(); scheduleLocked();
-			if(value==null) snapshot=new Snapshot(endpoints,generation,false,false,true); // Authorization preflight failure is not permission to POST.
+			if(value==null) snapshot=new Snapshot(endpoints,generation,leaseEpoch,confirmation,false,false,true); // Failed preflight cannot borrow an older lease.
 		}
 		emit();
 		Snapshot completed=snapshot;

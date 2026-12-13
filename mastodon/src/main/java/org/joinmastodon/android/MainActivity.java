@@ -44,6 +44,7 @@ import org.joinmastodon.android.fragments.SplashFragment;
 import org.joinmastodon.android.fragments.ThreadFragment;
 import org.joinmastodon.android.fragments.onboarding.AccountActivationFragment;
 import org.joinmastodon.android.fragments.onboarding.CustomWelcomeFragment;
+import org.joinmastodon.android.fragments.qqgroups.QQGroupPublishFragment;
 import org.joinmastodon.android.fragments.settings.ComposeAboutActivity;
 import org.joinmastodon.android.fragments.settings.OpenSourceLicensesFragment;
 import org.joinmastodon.android.model.Account;
@@ -135,10 +136,16 @@ public class MainActivity extends StackBackActivity implements LifecycleOwner, V
 	}
 
 	@Override protected boolean handleLegacyBack(Fragment top){
+		if(top instanceof QQGroupPublishFragment publish){
+			if(!canCommitBack() || blockInputEvents || instanceStateSaved || getFragmentManager().isStateSaved()) return true;
+			Runnable action=publish.getReviewBackAction();
+			if(action!=null){ action.run(); return true; }
+		}
 		return top instanceof HomeFragment home && home.onBackPressed();
 	}
 
 	@Override protected Runnable preferredBackAction(Fragment top){
+		if(top instanceof QQGroupPublishFragment publish) return publish.getReviewBackAction();
 		return top instanceof HomeFragment home ? home.getHomeBackAction() : null;
 	}
 

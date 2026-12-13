@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+	android:id="@+id/qq_group_detail_root"
+	android:layout_width="match_parent"
+	android:layout_height="match_parent"
+	android:orientation="vertical"
+	android:background="?colorM3Background">
+
+	<LinearLayout
+		android:layout_width="match_parent"
+		android:layout_height="56dp"
+		android:orientation="horizontal"
+		android:gravity="center_vertical"
+		android:paddingStart="12dp"
+		android:paddingEnd="12dp"
+		android:background="?colorM3Surface">
+
+		<ImageButton
+			android:id="@+id/qq_group_detail_back_button"
+			android:layout_width="40dp"
+			android:layout_height="40dp"
+			android:background="?android:attr/selectableItemBackgroundBorderless"
+			android:src="@drawable/ic_fluent_arrow_left_24_regular"
+			android:tint="?colorM3OnSurface"
+			android:contentDescription="@string/qq_group_detail_back"/>
+
+		<ImageView
+			android:layout_width="28dp"
+			android:layout_height="28dp"
+			android:layout_marginStart="8dp"
+			android:src="@drawable/qq_group_abdl_logo"
+			android:contentDescription="@null"/>
+
+		<View
+			android:layout_width="1dp"
+			android:layout_height="22dp"
+			android:layout_marginStart="10dp"
+			android:layout_marginEnd="10dp"
+			android:background="?colorM3OutlineVariant"/>
+
+		<ImageView
+			android:layout_width="55dp"
+			android:layout_height="26dp"
+			android:src="@drawable/qq_group_logo"
+			android:scaleType="fitCenter"
+			android:contentDescription="@null"/>
+	</LinearLayout>
+
+	<FrameLayout
+		android:layout_width="match_parent"
+		android:layout_height="0dp"
+		android:layout_weight="1">
+
+		<FrameLayout
+			android:id="@+id/qq_group_web_container"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"/>
+
+		<ProgressBar
+			android:id="@+id/qq_group_progress"
+			android:layout_width="wrap_content"
+			android:layout_height="wrap_content"
+			android:layout_gravity="center"/>
+
+		<LinearLayout
+			android:id="@+id/qq_group_error"
+			android:layout_width="match_parent"
+			android:layout_height="match_parent"
+			android:orientation="vertical"
+			android:gravity="center"
+			android:padding="32dp"
+			android:background="?colorM3Background"
+			android:visibility="gone">
+
+			<ImageView
+				android:id="@+id/qq_group_error_icon"
+				android:layout_width="48dp"
+				android:layout_height="48dp"
+				android:src="@drawable/ic_qq_group_removed"
+				android:contentDescription="@null"/>
+
+			<TextView
+				android:id="@+id/qq_group_error_text"
+				android:layout_width="wrap_content"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="12dp"
+				android:gravity="center"
+				android:textAppearance="@style/m3_body_medium"
+				android:textColor="?colorM3OnSurfaceVariant"/>
+
+			<Button
+				android:id="@+id/qq_group_retry"
+				style="?android:attr/borderlessButtonStyle"
+				android:layout_width="wrap_content"
+				android:layout_height="wrap_content"
+				android:layout_marginTop="12dp"
+				android:text="@string/qq_group_detail_retry"/>
+		</LinearLayout>
+	</FrameLayout>
+
+	<Button
+		android:id="@+id/qq_group_open_qq"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout_marginStart="16dp"
+		android:layout_marginEnd="16dp"
+		android:layout_marginTop="6dp"
+		android:layout_marginBottom="8dp"
+		android:textAllCaps="false"
+		android:text="@string/qq_group_detail_open_qq"
+		android:visibility="gone"/>
+</LinearLayout>

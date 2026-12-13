@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="qq_group_card_kicker">群聊卡片</string>
+	<string name="qq_group_card_members">%1$d member(s)</string>
+	<string name="qq_group_card_number_label">Group no.</string>
+	<string name="qq_group_card_copy">Copy group number</string>
+	<string name="qq_group_card_copied">Group number copied</string>
+	<string name="qq_group_card_details">View details</string>
+	<string name="qq_group_card_removed">此群聊疑似已被封禁</string>
+</resources>

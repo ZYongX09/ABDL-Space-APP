@@ -37,7 +37,8 @@ public class NBWEndpointsRepositoryTest{
 		repository.enterForeground(activity); repository.enterForeground(activity); repository.refreshNow(s->assertTrue(s.canWrite()));
 		assertEquals(1,calls.size()); assertFalse(repository.getSnapshot().canRead());
 		calls.get(0).success(NBWEndpointFixtures.primary()); assertTrue(repository.getSnapshot().fresh);
-		now=29000; ShadowLooper.idleMainLooper(29,TimeUnit.SECONDS); assertEquals(2,calls.size()); assertTrue(repository.getSnapshot().canRead());
+		now=24999; ShadowLooper.idleMainLooper(24999,TimeUnit.MILLISECONDS); assertEquals(1,calls.size());
+		now++; ShadowLooper.idleMainLooper(1,TimeUnit.MILLISECONDS); assertEquals(2,calls.size()); assertTrue(repository.getSnapshot().canRead());
 		repository.refreshIfExpired(); assertEquals(2,calls.size()); calls.get(1).success(NBWEndpointFixtures.primary());
 		repository.leaveForeground(activity); repository.leaveForeground(activity);
 		now+=60000; ShadowLooper.idleMainLooper(60,TimeUnit.SECONDS); assertEquals(2,calls.size());
@@ -46,12 +47,23 @@ public class NBWEndpointsRepositoryTest{
 	@Test public void earlyRenewalKeepsSameRevisionVisibleButHeldOrFailedNetworkExpiresAtOriginalDeadline(){
 		Object owner=new Object(); List<Boolean> readable=new ArrayList<>(); var observer=repository.observe(s->readable.add(s.canRead()));
 		repository.enterForeground(owner); calls.get(0).success(NBWEndpointFixtures.primary()); readable.clear();
-		now=29000; ShadowLooper.idleMainLooper(29,TimeUnit.SECONDS); assertEquals(2,calls.size()); assertEquals(List.of(true),readable);
-		now=30000; ShadowLooper.idleMainLooper(1,TimeUnit.SECONDS); assertFalse(repository.getSnapshot().canRead()); assertEquals(List.of(true,false),readable);
-		now=31000; calls.get(1).success(NBWEndpointFixtures.primary()); assertTrue(repository.getSnapshot().canRead());
-		now=60000; ShadowLooper.idleMainLooper(29,TimeUnit.SECONDS); assertEquals(3,calls.size()); calls.get(2).failure();
+		now=25000; ShadowLooper.idleMainLooper(25,TimeUnit.SECONDS); assertEquals(2,calls.size()); assertEquals(List.of(true),readable);
+		now=30000; ShadowLooper.idleMainLooper(5,TimeUnit.SECONDS); assertFalse(repository.getSnapshot().canRead()); assertEquals(List.of(true,false),readable);
+		now=31000; ShadowLooper.idleMainLooper(1,TimeUnit.SECONDS); calls.get(1).success(NBWEndpointFixtures.primary()); assertTrue(repository.getSnapshot().canRead());
+		now=56000; ShadowLooper.idleMainLooper(25,TimeUnit.SECONDS); assertEquals(3,calls.size()); calls.get(2).failure();
 		assertTrue("Failed early GET must not shorten original lease",repository.getSnapshot().canRead());
-		now=61000; ShadowLooper.idleMainLooper(1,TimeUnit.SECONDS); assertFalse(repository.getSnapshot().canRead());
+		now=61000; ShadowLooper.idleMainLooper(5,TimeUnit.SECONDS); assertFalse(repository.getSnapshot().canRead());
+		assertEquals(3,calls.size()); // No retry at the hard deadline.
+		observer.cancel(); repository.leaveForeground(owner);
+	}
+	@Test public void aOneSecondLeaseRenewsAtEightHundredMillisecondsWithoutExtendingHardExpiry(){
+		Object owner=new Object(); var observer=repository.observe(s->{}); repository.enterForeground(owner);
+		var original=NBWEndpointFixtures.primary();
+		calls.get(0).success(new NBWEndpoints(1,original.revision,original.mode,original.apiOrigin,original.authorizeOrigin,
+				original.publicOrigin,original.mediaOrigin,1,original.remoteMode));
+		now=799; ShadowLooper.idleMainLooper(799,TimeUnit.MILLISECONDS); assertEquals(1,calls.size());
+		now=800; ShadowLooper.idleMainLooper(1,TimeUnit.MILLISECONDS); assertEquals(2,calls.size()); assertTrue(repository.getSnapshot().canRead());
+		now=1000; ShadowLooper.idleMainLooper(200,TimeUnit.MILLISECONDS); assertFalse(repository.getSnapshot().canRead());
 		observer.cancel(); repository.leaveForeground(owner);
 	}
 	@Test public void failedAuthorizationPreflightCannotUseAStillFreshOldLease(){
