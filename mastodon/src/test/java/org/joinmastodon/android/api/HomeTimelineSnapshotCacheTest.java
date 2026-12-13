@@ -211,6 +211,30 @@ public class HomeTimelineSnapshotCacheTest{
 		Status deep=post("p_deep"), pointer=deep; for(int i=0;i<8;i++){ pointer.reblog=post("p_nested"+i); pointer=pointer.reblog; }
 		assertNull(HomeTimelineSnapshot.encode(List.of(deep),null,"digest",System.currentTimeMillis()));
 	}
+	@Test public void exactUtf8BudgetIncludesEscapesEnvelopeAndSeparators(){
+		long now=System.currentTimeMillis();
+		String identity="digest";
+		List<Status> posts=new ArrayList<>();
+		for(int i=0;i<8;i++){
+			Status status=post("p_budget"+i);
+			status.content=("中🎈\"\\\n").repeat(4700);
+			posts.add(status);
+		}
+		String prefix=HomeTimelineSnapshot.encode(posts,null,identity,now);
+		assertNotNull(prefix);
+		Status last=post("p_tail");
+		posts.add(last);
+		String candidate=HomeTimelineSnapshot.encode(posts,null,identity,now);
+		int available=HomeTimelineSnapshot.MAX_UTF8_BYTES-candidate.getBytes(StandardCharsets.UTF_8).length;
+		assertTrue(available>0 && available<HomeTimelineSnapshot.MAX_POST_UTF8_BYTES-2048);
+		last.content+="x".repeat(available);
+		String exact=HomeTimelineSnapshot.encode(posts,null,identity,now);
+		assertEquals(HomeTimelineSnapshot.MAX_UTF8_BYTES,exact.getBytes(StandardCharsets.UTF_8).length);
+		assertEquals(9,HomeTimelineSnapshot.decode(exact,identity,now).posts.size());
+		last.content+="x";
+		posts.add(post("p_not_examined"));
+		assertEquals(prefix,HomeTimelineSnapshot.encode(posts,null,identity,now));
+	}
 	@Test public void differentAccountsAndRotatedTokenCannotHydrateEachOther() throws Exception{
 		cache.putHomeTimelineSnapshot(cache.beginHomeTimelineSnapshot(),List.of(post("p_first")),null); drain();
 		AccountSession second=add("home-cache.offline.example.test","home-cache-2"); assertNull(read(second.getCacheController()));

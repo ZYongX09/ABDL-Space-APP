@@ -55,6 +55,8 @@ public final class HomeTimelineSnapshot{
 		root.addProperty("identity", identity);
 		root.addProperty("next_max_id", nextMaxID);
 		com.google.gson.JsonArray entries=new com.google.gson.JsonArray();
+		root.add("posts", entries);
+		int remainingBytes=MAX_UTF8_BYTES-bytes(root.toString());
 		Set<String> ids=new HashSet<>();
 		for(Status post:posts){
 			if(entries.size()==MAX_POSTS) break;
@@ -62,14 +64,15 @@ public final class HomeTimelineSnapshot{
 			try{
 				JsonObject json=MastodonAPIController.gson.toJsonTree(post).getAsJsonObject();
 				removePrivateAccountFields(json);
-				if(bytes(json.toString())>MAX_POST_UTF8_BYTES) continue;
+				int entryBytes=bytes(json.toString());
+				if(entryBytes>MAX_POST_UTF8_BYTES) continue;
+				int cost=entryBytes+(entries.size()==0 ? 0 : 1);
+				if(cost>remainingBytes) break;
+				remainingBytes-=cost;
 				entries.add(json);
-				root.add("posts", entries);
-				if(bytes(root.toString())>MAX_UTF8_BYTES){ entries.remove(entries.size()-1); break; }
 			}catch(RuntimeException malformed){ return null; }
 		}
 		if(entries.size()==0) return null;
-		root.add("posts", entries);
 		String result=root.toString();
 		return boundedJson(result) ? result : null;
 	}
