@@ -1213,14 +1213,17 @@ public abstract class BaseStatusListFragment<T extends DisplayItemsParent> exten
 	private void checkVisibleTranslations(){
 		if(!shouldAutomaticallyTranslateVisibleContent() || !translationHostCurrent() || translationCoordinator==null) return;
 		translationCoordinator.prune();
-		for(int i=0;i<list.getChildCount();i++){
-			View child=list.getChildAt(i);
-			if(!translationChildVisible(child)) continue;
-			RecyclerView.ViewHolder holder=list.getChildViewHolder(child);
-			if(holder instanceof StatusDisplayItem.Holder<?> itemHolder && itemHolder.getItem() instanceof StatusDisplayItem displayItem){
-				var item=translationModuleForVisibleItem(displayItem);
-				if(item!=null)
-					translationCoordinator.automaticallyTranslate(item.contentStatus, translationVisit, translationListener(item.contentStatus, item.parentID));
+		if(translationCoordinator.canAutomaticallyTranslate()){
+			int offset=getMainAdapterOffset();
+			for(int i=0;i<list.getChildCount();i++){
+				View child=list.getChildAt(i);
+				if(!translationChildVisible(child)) continue;
+				RecyclerView.ViewHolder holder=list.getChildViewHolder(child);
+				if(holder instanceof StatusDisplayItem.Holder<?> itemHolder && itemHolder.getItem() instanceof StatusDisplayItem displayItem){
+					var item=translationModuleForVisibleItem(displayItem, holder.getAbsoluteAdapterPosition()-offset);
+					if(item!=null)
+						translationCoordinator.automaticallyTranslate(item.contentStatus, translationVisit, translationListener(item.contentStatus, item.parentID));
+				}
 			}
 		}
 		// Re-check capability expiry even when a stationary list has no scroll/bind callbacks.
@@ -1238,30 +1241,31 @@ public abstract class BaseStatusListFragment<T extends DisplayItemsParent> exten
 		return child.isShown() && list.getGlobalVisibleRect(viewport) && child.getGlobalVisibleRect(bounds)
 				&& Rect.intersects(viewport, bounds);
 	}
-	private org.joinmastodon.android.ui.displayitems.TranslationStatusDisplayItem translationModuleForVisibleItem(StatusDisplayItem displayItem){
-		if(!displayItems.contains(displayItem)) return null;
+	private org.joinmastodon.android.ui.displayitems.TranslationStatusDisplayItem translationModuleForVisibleItem(StatusDisplayItem displayItem,int position){
+		if(!(displayItem instanceof org.joinmastodon.android.ui.displayitems.TranslationStatusDisplayItem) && !(displayItem instanceof TextStatusDisplayItem)) return null;
+		if(position<0 || position>=displayItems.size() || displayItems.get(position)!=displayItem){
+			// Layout can temporarily invalidate a holder position while the body is still visible.
+			position=displayItems.indexOf(displayItem);
+			if(position<0) return null;
+		}
 		if(displayItem instanceof org.joinmastodon.android.ui.displayitems.TranslationStatusDisplayItem module)
 			return translationContentRevealed(module) ? module : null;
-		if(!(displayItem instanceof TextStatusDisplayItem text)) return null;
-		Status content=text.status.getContentStatus();
-		// Only a current, expanded module authorizes its own body. Headers/media/footers never prefetch.
-		for(StatusDisplayItem candidate:displayItems){
-			if(candidate instanceof org.joinmastodon.android.ui.displayitems.TranslationStatusDisplayItem module
-					&& module.contentStatus==content && Objects.equals(module.contentStatus.id, content.id)
-					&& Objects.equals(module.parentID, text.parentID) && module.isQuote==text.isQuote
-					&& org.joinmastodon.android.translation.PostTranslationSupport.sourceVersion(module.contentStatus).equals(org.joinmastodon.android.translation.PostTranslationSupport.sourceVersion(content))
-					&& translationContentRevealed(module)) return module;
-		}
+		TextStatusDisplayItem text=(TextStatusDisplayItem)displayItem;
+		// The display builder places an eligible body's module directly before the body.
+		if(position>0 && displayItems.get(position-1) instanceof org.joinmastodon.android.ui.displayitems.TranslationStatusDisplayItem module
+				&& module.contentStatus==text.status.getContentStatus() && Objects.equals(module.parentID,text.parentID)
+				&& module.isQuote==text.isQuote && translationContentRevealed(module)) return module;
 		return null;
 	}
 	private boolean resourceVisible(Status status){
 		if(!translationHostCurrent()) return false;
+		int offset=getMainAdapterOffset();
 		for(int i=0;i<list.getChildCount();i++){
 			View child=list.getChildAt(i);
 			if(!translationChildVisible(child)) continue;
 			if(list.getChildViewHolder(child) instanceof StatusDisplayItem.Holder<?> holder
 					&& holder.getItem() instanceof StatusDisplayItem displayItem){
-				var module=translationModuleForVisibleItem(displayItem);
+				var module=translationModuleForVisibleItem(displayItem,holder.getAbsoluteAdapterPosition()-offset);
 				if(module!=null && module.contentStatus==status) return true;
 			}
 		}

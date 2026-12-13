@@ -97,6 +97,7 @@ public class PostTranslationFragmentTest{
 	private Object invoke(String method, Class<?>[] types, Object... args) throws Exception{ Method value=BaseStatusListFragment.class.getDeclaredMethod(method, types); value.setAccessible(true); return value.invoke(fragment, args); }
 	@Before @SuppressWarnings("unchecked") public void setup() throws Exception{
 		MastodonApp.context=RuntimeEnvironment.getApplication(); V.setApplicationContext(MastodonApp.context); GlobalUserPreferences.showCWs=true;
+		org.joinmastodon.android.ui.utils.UiUtils.updateLocalizedDateFormatters(MastodonApp.context);
 		var constructor=AccountSession.class.getDeclaredConstructor(); constructor.setAccessible(true); session=constructor.newInstance(); session.domain="translation-fragment.offline.example.test";
 		session.self=new Account(); session.self.id="42"; session.self.username=session.self.acct="offline"; session.self.displayName="Offline"; session.self.emojis=List.of();
 		session.self.sponsor=new Account.PublicSponsor(); session.self.sponsor.active=true; session.self.sponsor.permanent=true; accountID=session.getID();
@@ -180,6 +181,25 @@ public class PostTranslationFragmentTest{
 		assertFalse("The translated quote must not shrink and re-expose the parent module",attachedInViewport(parentModule)); assertFalse(attachedInViewport(parentBody));
 		assertTrue(attachedInViewport(body)); assertEquals(Status.TranslationState.SHOWN,quote.translationState); assertNull(parent.translation); assertEquals(Status.TranslationState.HIDDEN,parent.translationState); assertEquals(1,requests(TranslateStatus.class).size());
 	}
+	@Test public void visibleBodyResolvesItsOwnModuleEvenWhenHolderPositionIsStale() throws Exception{
+		Status parent=post("position-parent"), quote=post("position-quote");
+		parent.quote=new Quote(); parent.quote.state=Quote.State.ACCEPTED; parent.quote.quotedStatus=quote;
+		fragment.install(parent);
+		var items=fragment.getDisplayItems();
+		var quoteModule=module(quote);
+		var quoteBody=items.stream().filter(item->item instanceof TextStatusDisplayItem text && text.status==quote).findFirst().orElseThrow();
+		var parentModule=module(parent);
+		Class<?>[] signature={StatusDisplayItem.class,int.class};
+		assertSame(quoteModule,invoke("translationModuleForVisibleItem",signature,quoteBody,items.indexOf(quoteBody)));
+		assertSame(quoteModule,invoke("translationModuleForVisibleItem",signature,quoteBody,RecyclerView.NO_POSITION));
+		assertSame(quoteModule,invoke("translationModuleForVisibleItem",signature,quoteBody,items.indexOf(parentModule)));
+		quote.spoilerText="Warning";
+		assertNull(invoke("translationModuleForVisibleItem",signature,quoteBody,RecyclerView.NO_POSITION));
+		quote.revealedSpoilers.add(Status.SpoilerType.CONTENT_WARNING);
+		items.remove(quoteBody);
+		assertNull(invoke("translationModuleForVisibleItem",signature,quoteBody,RecyclerView.NO_POSITION));
+	}
+
 	@Test public void headerOnlyDoesNotStartAuto() throws Exception{
 		preferences(false); Status post=post("header-only"); fragment.install(post); layout();
 		HeaderStatusDisplayItem header=(HeaderStatusDisplayItem)fragment.getDisplayItems().stream().filter(item->item instanceof HeaderStatusDisplayItem).findFirst().orElseThrow();
