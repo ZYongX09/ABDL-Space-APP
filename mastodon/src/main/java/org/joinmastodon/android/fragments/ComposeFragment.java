@@ -7,6 +7,7 @@ import android.animation.ObjectAnimator;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -20,7 +21,6 @@ import android.icu.text.BreakIterator;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -483,13 +483,7 @@ public class ComposeFragment extends MastodonToolbarFragment implements ComposeE
 			}
 		}
 
-		mediaBtn.setOnClickListener(v->openLocalMediaPicker());
-		if(UiUtils.isPhotoPickerAvailable()){
-			mediaBtn.setOnLongClickListener(v->{
-				openFilePicker(true);
-				return true;
-			});
-		}
+		bindMediaButton(mediaBtn);
 		pollBtn.setOnClickListener(v->togglePoll());
 		emojiBtn.setOnClickListener(v->emojiKeyboard.toggleKeyboardPopup(mainEditText));
 		spoilerBtn.setOnClickListener(v->toggleSpoiler());
@@ -1489,56 +1483,56 @@ public class ComposeFragment extends MastodonToolbarFragment implements ComposeE
 	}
 
 
-	/**
-	 * Builds the correct intent for the device version to select media.
-	 *
-	 * <p>For Device version > T or R_SDK_v2, use the android platform photopicker via
-	 * {@link MediaStore#ACTION_PICK_IMAGES}
-	 *
-	 * <p>For earlier versions use the built in docs ui via {@link Intent#ACTION_GET_CONTENT}
-	 */
-	private void openFilePicker(boolean forceGetContent){
-		Intent intent;
-		boolean usePhotoPicker=!forceGetContent && UiUtils.isPhotoPickerAvailable();
-		if(usePhotoPicker){
-			intent=new Intent(MediaStore.ACTION_PICK_IMAGES);
-			if(mediaViewController.getMaxAttachments()-mediaViewController.getMediaAttachmentsCount()>1)
-				intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, mediaViewController.getMaxAttachments()-mediaViewController.getMediaAttachmentsCount());
-		}else{
-			intent=new Intent(Intent.ACTION_GET_CONTENT);
-			intent.addCategory(Intent.CATEGORY_OPENABLE);
-			intent.setType("*/*");
-		}
-		if(!usePhotoPicker && instance.configuration!=null &&
-				instance.configuration.mediaAttachments!=null &&
+	void bindMediaButton(View button){
+		button.setOnClickListener(v->openLocalMediaPicker());
+		button.setOnLongClickListener(v->{
+			openFilePicker();
+			return true;
+		});
+	}
+
+	private void openFilePicker(){
+		Activity activity=getActivity();
+		int remaining=mediaViewController.getMaxAttachments()-mediaViewController.getMediaAttachmentsCount();
+		if(activity==null || remaining<=0)
+			return;
+		// The system grants access to the selected URIs, without broad storage permission.
+		Intent intent=new Intent(Intent.ACTION_GET_CONTENT);
+		intent.addCategory(Intent.CATEGORY_OPENABLE);
+		intent.setType("*/*");
+		String[] mimeTypes={"image/*", "video/*"};
+		if(instance!=null && instance.configuration!=null && instance.configuration.mediaAttachments!=null &&
 				instance.configuration.mediaAttachments.supportedMimeTypes!=null &&
 				!instance.configuration.mediaAttachments.supportedMimeTypes.isEmpty()){
-			intent.putExtra(Intent.EXTRA_MIME_TYPES,
-					instance.configuration.mediaAttachments.supportedMimeTypes.toArray(
-							new String[0]));
-		}else{
-			if(!usePhotoPicker){
-				// If photo picker is being used these are the default mimetypes.
-				intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
-			}
+			mimeTypes=instance.configuration.mediaAttachments.supportedMimeTypes.toArray(new String[0]);
 		}
-		intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-		startActivityForResult(intent, MEDIA_RESULT);
+		intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+		intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, remaining>1);
+		try{
+			startActivityForResult(intent, MEDIA_RESULT);
+		}catch(ActivityNotFoundException e){
+			Toast.makeText(activity, R.string.no_app_to_handle_action, Toast.LENGTH_SHORT).show();
+		}
 	}
 
 	private void openLocalMediaPicker(){
+		Activity activity=getActivity();
+		if(activity==null)
+			return;
 		MediaPickerConfig config=new MediaPickerConfig();
 		config.maxCount=mediaViewController.getMaxAttachments()-mediaViewController.getMediaAttachmentsCount();
+		if(config.maxCount<=0)
+			return;
 		ArrayList<String> missing=new ArrayList<>();
 		if(Build.VERSION.SDK_INT>=33){
-			if(config.allowImages && getActivity().checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)!=PackageManager.PERMISSION_GRANTED)
+			if(config.allowImages && activity.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES)!=PackageManager.PERMISSION_GRANTED)
 				missing.add(Manifest.permission.READ_MEDIA_IMAGES);
-			if(config.allowVideos && getActivity().checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)!=PackageManager.PERMISSION_GRANTED)
+			if(config.allowVideos && activity.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)!=PackageManager.PERMISSION_GRANTED)
 				missing.add(Manifest.permission.READ_MEDIA_VIDEO);
-		}else if(!new MediaStoreLoader(getActivity()).hasPermission(config)){
+		}else if(!new MediaStoreLoader(activity).hasPermission(config)){
 			missing.add(Manifest.permission.READ_EXTERNAL_STORAGE);
 		}
-		if(getActivity().checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)
+		if(activity.checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)
 			missing.add(Manifest.permission.CAMERA);
 		if(!missing.isEmpty()){
 			pendingMediaPickerConfig=config;
@@ -1568,23 +1562,36 @@ public class ComposeFragment extends MastodonToolbarFragment implements ComposeE
 		if(requestCode==MEDIA_PERMISSION_RESULT){
 			MediaPickerConfig config=pendingMediaPickerConfig;
 			pendingMediaPickerConfig=null;
-			if(config!=null && new MediaStoreLoader(getActivity()).hasPermission(config))
-				showLocalMediaPicker(config);
+			Activity activity=getActivity();
+			if(config!=null && activity!=null && getView()!=null){
+				if(new MediaStoreLoader(activity).hasPermission(config))
+					showLocalMediaPicker(config);
+				else
+					openFilePicker();
+			}
 		}
 	}
 
 	@Override
 	public void onActivityResult(int requestCode, int resultCode, Intent data){
-		if(requestCode==CAMERA_CAPTURE_RESULT && resultCode==Activity.RESULT_OK && MediaCameraContract.getUri(data)!=null){
-			mediaViewController.addMediaAttachment(MediaCameraContract.getUri(data), null);
-		}else if(requestCode==MEDIA_RESULT && resultCode==Activity.RESULT_OK){
+		if(resultCode!=Activity.RESULT_OK || data==null || getActivity()==null || getView()==null)
+			return;
+		if(requestCode==CAMERA_CAPTURE_RESULT){
+			Uri uri=MediaCameraContract.getUri(data);
+			if(uri!=null)
+				mediaViewController.addMediaAttachment(uri, null);
+		}else if(requestCode==MEDIA_RESULT){
 			Uri single=data.getData();
 			if(single!=null){
 				mediaViewController.addMediaAttachment(single, null);
 			}else{
 				ClipData clipData=data.getClipData();
+				if(clipData==null)
+					return;
 				for(int i=0;i<clipData.getItemCount();i++){
-					mediaViewController.addMediaAttachment(clipData.getItemAt(i).getUri(), null);
+					Uri uri=clipData.getItemAt(i).getUri();
+					if(uri!=null)
+						mediaViewController.addMediaAttachment(uri, null);
 				}
 			}
 		}
