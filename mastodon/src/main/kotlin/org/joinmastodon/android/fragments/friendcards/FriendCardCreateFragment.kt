@@ -1,10 +1,15 @@
 package org.joinmastodon.android.fragments.friendcards
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import me.grishka.appkit.Nav
@@ -19,7 +24,20 @@ import org.joinmastodon.android.model.FriendCard
 import org.joinmastodon.android.ui.compose.friendcards.*
 
 class FriendCardCreateFragment : FriendCardBaseFragment() {
-    companion object { private const val DIAPERS = 6281; private const val COVER = 6282 }
+    companion object {
+        private const val DIAPERS = 6281
+        private const val COVER = 6282
+
+        @JvmStatic
+        fun coverPickerIntent(context: Context): Intent {
+            val picker = PickVisualMedia().createIntent(context, PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+            return if (picker.action == Intent.ACTION_OPEN_DOCUMENT) galleryPickerIntent() else picker
+        }
+
+        private fun galleryPickerIntent() = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+            .setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
     private lateinit var store: FriendCardDraftStore
     private var draft: FriendCardDraft? = null
     private var loadError: String? = null
@@ -154,10 +172,24 @@ class FriendCardCreateFragment : FriendCardBaseFragment() {
     }
     private fun pickCover() {
         val d = draft ?: return
-        if (busy || coverBusy || d.pending != null || !persist()) return
+        val host = activity ?: return
+        if (busy || coverBusy || pickerRequestDraft != null || d.pending != null || !accountValid() || !persist()) return
+        val picker = coverPickerIntent(host)
         pickerRequestDraft = d.draftId
-        try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }, COVER) }
-        catch (error: Exception) { pickerRequestDraft = null; toast(getString(R.string.fc_picker_unavailable)) }
+        try {
+            try {
+                startActivityForResult(picker, COVER)
+            } catch (error: ActivityNotFoundException) {
+                if (picker.action == Intent.ACTION_PICK) throw error
+                startActivityForResult(galleryPickerIntent(), COVER)
+            }
+        } catch (_: ActivityNotFoundException) {
+            pickerRequestDraft = null
+            toast(getString(R.string.fc_picker_unavailable))
+        } catch (_: SecurityException) {
+            pickerRequestDraft = null
+            toast(getString(R.string.fc_picker_unavailable))
+        }
     }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
