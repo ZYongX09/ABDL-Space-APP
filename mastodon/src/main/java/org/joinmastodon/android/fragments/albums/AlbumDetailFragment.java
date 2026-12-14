@@ -48,6 +48,7 @@ import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -67,7 +68,10 @@ public class AlbumDetailFragment extends LoaderFragment{
 	private org.joinmastodon.android.api.session.ContentAccessCoordinator.Cancelable accessSubscription;
 	private Album album;
 	private final List<Photo> photos=new ArrayList<>();
+	private final Set<String> photoIds=new HashSet<>();
 	private final List<Row> rows=new ArrayList<>();
+	private RowConfig renderedRowConfig;
+	private String tailHeading;
 	private final List<MastodonAPIRequest<?>> requests=new ArrayList<>();
 	private RecyclerView grid;
 	private PhotoAdapter adapter;
@@ -106,7 +110,7 @@ public class AlbumDetailFragment extends LoaderFragment{
 		grid=body.findViewById(R.id.album_grid); GridLayoutManager manager=new GridLayoutManager(getActivity(), 3);
 		manager.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup(){ @Override public int getSpanSize(int position){ return position<rows.size() && rows.get(position).header!=null ? 3 : 1; } });
 		grid.setLayoutManager(manager); adapter=new PhotoAdapter(); grid.setAdapter(adapter);
-		group.setOnClickListener(v->{ bySecond=!bySecond; rebuildRows(); render(); });
+		group.setOnClickListener(v->{ bySecond=!bySecond; rebuildRows(currentRowConfig()); render(); });
 		android.graphics.drawable.Drawable settingsIcon=getActivity().getDrawable(R.drawable.ic_settings_24px).mutate();
 		settingsIcon.setTint(UiUtils.getThemeColor(getActivity(), R.attr.colorM3Primary));
 		settings.setCompoundDrawablesRelativeWithIntrinsicBounds(settingsIcon, null, null, null); settings.setCompoundDrawablePadding(V.dp(8));
@@ -139,18 +143,28 @@ public class AlbumDetailFragment extends LoaderFragment{
 	}
 	private void loadPhotos(boolean first){
 		if(pageLoading || busy || !fresh || !sessionValid() || grid==null) return;
-		pageLoading=true; if(first){ offset=0; photos.clear(); rows.clear(); adapter.notifyDataSetChanged(); }
+		pageLoading=true; if(first){ offset=0; clearPhotos(); adapter.notifyDataSetChanged(); }
 		int requestedOffset=offset, token=generation; render();
 		execute(AlbumRequest.get("/"+albumId+"/photos", PhotoResponse.class).query("limit", 60).query("offset", requestedOffset), token, result->{
 			if(result.photos==null || result.photos.size()>60 || (result.hasMore && result.photos.isEmpty())){ fail(invalid()); return; }
 			for(Photo photo:result.photos) if(!validPhoto(photo, albumId)){ fail(invalid()); return; }
-			Set<String> ids=new HashSet<>(); for(Photo previous:photos) ids.add(previous.id);
+			int firstNewPhoto=photos.size();
 			for(Photo photo:result.photos){
 				if(photo.downloadProtected && !photo.isOwner){ album.downloadProtected=true; updateSecureScope(); }
 				if(protectedVisitor() && !photo.isOwner){ photo.downloadProtected=true; photo.canDownload=false; photo.hdUrl=null; photo.originalAvailable=false; }
-				if(ids.add(photo.id)) photos.add(photo);
+				if(photoIds.add(photo.id)) photos.add(photo);
 			}
-			offset=requestedOffset+result.photos.size(); hasMore=result.hasMore; pageLoading=false; dataLoading=false; dataLoaded(); rebuildRows(); render();
+			offset=requestedOffset+result.photos.size(); hasMore=result.hasMore; pageLoading=false; dataLoading=false; dataLoaded();
+			RowConfig config=currentRowConfig();
+			// A page can change how existing visitor tiles bind even if every ID is a duplicate.
+			if(!first && config.equals(renderedRowConfig)){
+				if(firstNewPhoto<photos.size()){
+					int firstNewRow=rows.size();
+					appendRows(firstNewPhoto, config);
+					adapter.notifyItemRangeInserted(firstNewRow, rows.size()-firstNewRow);
+				}
+			}else rebuildRows(config);
+			render();
 		}, this::fail);
 	}
 	private void fail(ErrorResponse error){
@@ -162,7 +176,7 @@ public class AlbumDetailFragment extends LoaderFragment{
 	}
 	private void invalidateData(){
 		generation++; for(MastodonAPIRequest<?> request:requests) request.cancel(); requests.clear();
-		pageLoading=false; busy=false; dataLoading=false; fresh=false; album=null; photos.clear(); rows.clear(); hasMore=false; offset=0;
+		pageLoading=false; busy=false; dataLoading=false; fresh=false; album=null; clearPhotos(); hasMore=false; offset=0;
 		if(grid!=null){ grid.setAdapter(null); grid.setAdapter(adapter); }
 		if(adapter!=null) adapter.notifyDataSetChanged();
 		if(dialog!=null){ dialog.dismiss(); dialog=null; }
@@ -217,15 +231,26 @@ public class AlbumDetailFragment extends LoaderFragment{
 		Nav.go(getActivity(), AlbumReportFragment.class, args);
 	}
 	@Override protected boolean wantsToolbarMenuIconsTinted(){ return false; }
-	private void rebuildRows(){
-		rows.clear(); String previous=null;
-		for(int i=0;i<photos.size();i++){
+	private void clearPhotos(){
+		photos.clear(); photoIds.clear(); rows.clear(); tailHeading=null; renderedRowConfig=null;
+	}
+	private RowConfig currentRowConfig(){
+		return new RowConfig(bySecond, ZoneId.systemDefault(), Locale.getDefault(Locale.Category.FORMAT), protectedVisitor());
+	}
+	private void rebuildRows(RowConfig config){
+		rows.clear(); tailHeading=null;
+		appendRows(0, config);
+		renderedRowConfig=config;
+		if(adapter!=null) adapter.notifyDataSetChanged();
+	}
+	private void appendRows(int start, RowConfig config){
+		DateTimeFormatter formatter=groupFormatter(config.bySecond(), config.zone(), config.locale());
+		for(int i=start;i<photos.size();i++){
 			Photo photo=photos.get(i); long time=photo.sortAt>0 ? photo.sortAt : photo.capturedAt!=null ? photo.capturedAt : photo.uploadedAt;
-			String heading=groupLabel(time, bySecond, ZoneId.systemDefault());
-			if(!heading.equals(previous)){ rows.add(new Row(heading, -1)); previous=heading; }
+			String heading=formatter.format(Instant.ofEpochSecond(time));
+			if(!heading.equals(tailHeading)){ rows.add(new Row(heading, -1)); tailHeading=heading; }
 			rows.add(new Row(null, i));
 		}
-		if(adapter!=null) adapter.notifyDataSetChanged();
 	}
 	static boolean validPhoto(Photo photo, String albumId){
 		return photo!=null && photo.id!=null && albumId!=null && albumId.equals(photo.albumId) && photo.sortAt>=0
@@ -233,9 +258,13 @@ public class AlbumDetailFragment extends LoaderFragment{
 	}
 
 	static String groupLabel(long seconds, boolean bySecond, ZoneId zone){
-		return (bySecond ? DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss") : DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL))
-				.withZone(zone).format(Instant.ofEpochSecond(seconds));
+		return groupFormatter(bySecond, zone, Locale.getDefault(Locale.Category.FORMAT)).format(Instant.ofEpochSecond(seconds));
 	}
+	private static DateTimeFormatter groupFormatter(boolean bySecond, ZoneId zone, Locale locale){
+		return (bySecond ? DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", locale) : DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale))
+				.withZone(zone);
+	}
+	private record RowConfig(boolean bySecond, ZoneId zone, Locale locale, boolean protectedVisitor){}
 	private void openUpload(){
 		if(!owner() || !album.canUpload || busy || pageLoading) return;
 		Bundle args=new Bundle(); args.putString("account", accountId); args.putString("albumId", album.id); Nav.go(getActivity(), AlbumUploadFragment.class, args);

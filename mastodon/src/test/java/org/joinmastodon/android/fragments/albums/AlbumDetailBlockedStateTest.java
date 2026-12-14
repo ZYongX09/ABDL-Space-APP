@@ -72,6 +72,7 @@ public class AlbumDetailBlockedStateTest{
 	private RecyclerView grid;
 	private Album fixtureAlbum;
 	private final List<Photo> fixturePhotos=new CopyOnWriteArrayList<>();
+	private Map<Integer, List<Photo>> additionalPhotoPages=Map.of();
 	private final List<String> deletedPaths=new CopyOnWriteArrayList<>(), deleteBodies=new CopyOnWriteArrayList<>();
 	private final List<View> boundTiles=new ArrayList<>();
 
@@ -110,7 +111,10 @@ public class AlbumDetailBlockedStateTest{
 		if("GET".equals(request.method()) && path.equals("/api/v1/albums/"+ALBUM_ID)){
 			body=Map.of("album", fixtureAlbum);
 		}else if("GET".equals(request.method()) && path.equals("/api/v1/albums/"+ALBUM_ID+"/photos")){
-			body=Map.of("photos", new ArrayList<>(fixturePhotos), "has_more", false);
+			int offset=Integer.parseInt(request.url().queryParameter("offset"));
+			List<Photo> page=offset==0 ? new ArrayList<>(fixturePhotos) : additionalPhotoPages.get(offset);
+			if(page==null) throw new IOException("Unexpected photo page offset: "+offset);
+			body=Map.of("photos", page, "has_more", additionalPhotoPages.containsKey(offset+page.size()));
 		}else if("DELETE".equals(request.method()) && path.equals("/api/v1/albums/photos/photo")){
 			okio.Buffer buffer=new okio.Buffer(); request.body().writeTo(buffer); deleteBodies.add(buffer.readUtf8()); deletedPaths.add(path);
 			fixturePhotos.clear(); fixtureAlbum.photoCount=0; body=Map.of("deleted", true);
@@ -201,6 +205,50 @@ public class AlbumDetailBlockedStateTest{
 		assertTrue((lifecycle.get().getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)!=0);
 		assertFalse(AlbumUi.isImageLoading(tile.findViewById(R.id.album_photo)));
 		assertCannotDelete(tile); assertTrue(tile.performClick()); assertEquals(1, RecordingViewer.opens);
+	}
+
+	@Test public void paginationAppendsAcrossGroupBoundaryAndRebindsOnDuplicateProtection() throws Exception{
+		Photo first=photo("first", false, false);
+		Photo continuation=photo("continuation", false, false);
+		Photo nextDay=photo("next-day", false, false); nextDay.sortAt=first.sortAt-2*86400;
+		Photo protectedDuplicate=photo("first", false, false); protectedDuplicate.downloadProtected=true;
+		additionalPhotoPages=Map.of(1, List.of(first, continuation, nextDay), 4, List.of(continuation), 5, List.of(protectedDuplicate));
+		start(false, false, first);
+		assertEquals(0, lifecycle.get().getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE);
+		RecyclerView.Adapter<?> adapter=grid.getAdapter();
+		List<String> notifications=new ArrayList<>();
+		RecyclerView.AdapterDataObserver observer=new RecyclerView.AdapterDataObserver(){
+			@Override public void onItemRangeInserted(int start, int count){ notifications.add("insert:"+start+":"+count); }
+			@Override public void onChanged(){
+				assertTrue((lifecycle.get().getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)!=0);
+				notifications.add("changed");
+			}
+		};
+		adapter.registerAdapterDataObserver(observer);
+		try{
+			View more=content.findViewById(R.id.album_more);
+			assertTrue(more.performClick());
+			await(()->adapter.getItemCount()==5 && more.isEnabled());
+			int[] rowTypes={0, 1, 1, 0, 1};
+			for(int i=0;i<rowTypes.length;i++) assertEquals("Row "+i, rowTypes[i], adapter.getItemViewType(i));
+			assertEquals(List.of("insert:2:3"), notifications);
+
+			assertTrue(more.performClick());
+			await(more::isEnabled);
+			assertEquals(View.VISIBLE, more.getVisibility());
+			assertEquals(5, adapter.getItemCount());
+			assertEquals(List.of("insert:2:3"), notifications);
+
+			assertTrue(more.performClick());
+			await(()->more.getVisibility()==View.GONE);
+			assertEquals(5, adapter.getItemCount());
+			assertEquals(List.of("insert:2:3", "changed"), notifications);
+		}finally{
+			adapter.unregisterAdapterDataObserver(observer);
+		}
+		View tile=bindPhoto(1);
+		assertFalse(AlbumUi.isImageLoading(tile.findViewById(R.id.album_photo)));
+		assertTrue(tile.getContentDescription().toString().contains(fragment.getString(R.string.album_protection_thumbnail)));
 	}
 
 	@Test public void unblockedPhotoNonOwnerStillCannotDelete() throws Exception{
