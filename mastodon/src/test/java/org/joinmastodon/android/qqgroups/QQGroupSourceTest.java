@@ -56,6 +56,15 @@ public class QQGroupSourceTest{
 		assertTrue(QQGroupSource.extractLinks("https://qun.qq.com/universal-share/share?tempid=h5_group_info").isEmpty());
 	}
 
+	@Test public void preservesSignedBytesAcrossUnicodeShareTextSeparators(){
+		String encoded=SHARE.replace(AUTH,"A%2Bb%2Fc");
+		for(String separator:List.of("\t","\n","\u0085","\u00a0","\u2009","\u2028","\u202f","\u3000")){
+			assertEquals(List.of(encoded), QQGroupSource.extractLinks("加入群聊："+encoded+separator+"点击查看"));
+		}
+		String shortInvite="https://qm.qq.com/q/Synthetic_01";
+		assertEquals(List.of(encoded,shortInvite), QQGroupSource.extractLinks(encoded+"\u3000"+shortInvite));
+	}
+
 	@Test public void parsesAvailableMetadataAndValidatesGroupAvatar(){
 		var observation=QQGroupSource.parseHtml(page("", "测试群", NUMBER, "128 人", "简介文字", "https://p.qlogo.cn/gh/"+NUMBER+"/640/"));
 		assertEquals(QQGroupSource.State.AVAILABLE,observation.state);

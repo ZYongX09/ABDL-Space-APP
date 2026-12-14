@@ -65,7 +65,6 @@ public class MastodonApp extends Application{
 		params.maxMemoryCacheSize=64*1024*1024;
 		ImageCache.setParams(params);
 		ImageCache.registerDownloader(new org.joinmastodon.android.ui.utils.NBWAvatarImageDownloader(ImageCache.getInstance(context), context));
-		ImageCache.registerDownloader(0,new org.joinmastodon.android.ui.utils.NBWMediaImageDownloader());
 		ImageCache.registerDownloader(0,new org.joinmastodon.android.ui.utils.ContentMediaImageDownloader());
 		ImageCache.registerDownloader(0,new org.joinmastodon.android.ui.utils.QQGroupAvatarImageDownloader());
 		NetworkUtils.setUserAgent("MastodonAndroid/"+BuildConfig.VERSION_NAME);

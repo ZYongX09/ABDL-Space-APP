@@ -37,7 +37,8 @@ public final class QQGroupSource{
 	private static final Pattern GROUP_NUMBER=Pattern.compile("[1-9][0-9]{4,19}");
 	private static final Pattern SHARE_SHAPE=Pattern.compile("https://(?:qun|qm)\\.qq\\.com/[A-Za-z0-9/_-]+(?:\\?[\\x21-\\x7e]+)?");
 	private static final Pattern AVATAR=Pattern.compile("https://p\\.qlogo\\.cn/gh/[1-9][0-9]{4,19}/(?:[A-Za-z0-9._~-]{1,96}/){1,2}");
-	private static final Pattern URL_IN_TEXT=Pattern.compile("https://[^\\s<>\\\"'，。；！？【】（）《》、]+",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CHARACTER_CLASS);
+	// Android rejects UNICODE_CHARACTER_CLASS; spell out the Unicode whitespace separators.
+	private static final Pattern URL_IN_TEXT=Pattern.compile("https://[^\\p{Z}\\u0009-\\u000d\\u0085<>\"'，。；！？【】（）《》、]+",Pattern.CASE_INSENSITIVE);
 	private static final Set<String> SHARE_KEYS=Set.of("ac","authKey","busi_data","data","svctype","tempid");
 	private static final Set<String> BLOCK_WORDS=Set.of("该群聊已被封禁","该群已被封禁","此群聊已被封禁","群聊已被封禁");
 	private static final String PAGE="#__nuxt .group-v2 .group-base-info ";
