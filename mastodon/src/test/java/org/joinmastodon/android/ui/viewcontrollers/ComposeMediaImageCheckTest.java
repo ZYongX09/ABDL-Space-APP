@@ -94,7 +94,7 @@ public class ComposeMediaImageCheckTest{
 
 	public static class Images extends ContentProvider{
 		@Override public boolean onCreate(){ return true; }
-		@Override public String getType(Uri uri){ return "image/png"; }
+		@Override public String getType(Uri uri){ return "audio".equals(uri.getLastPathSegment()) ? "audio/mpeg" : "image/png"; }
 		@Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String sort){
 			MatrixCursor result=new MatrixCursor(projection);
 			result.addRow(new Object[]{1234});
@@ -248,6 +248,25 @@ public class ComposeMediaImageCheckTest{
 		LocalImageChecks.postResult(first, .9f, true);
 		ShadowLooper.idleMainLooper();
 		assertEquals(List.of(second), LocalUploads.started);
+		assertEquals(1, fragment.media.getMediaAttachmentsCount());
+	}
+
+	@Test public void firstNonImageBeginsUploadWithoutASecondAttachment(){
+		Uri audio=image("audio");
+		assertTrue(fragment.media.addMediaAttachment(audio, null));
+		assertEquals(List.of(audio), LocalUploads.started);
+		assertTrue(LocalImageChecks.pending.isEmpty());
+	}
+
+	@Test public void queuedNonImageStartsWithoutAllowingAnUncheckedImageToUpload(){
+		add(first);
+		Uri audio=image("audio");
+		assertTrue(fragment.media.addMediaAttachment(audio, null));
+		assertEquals(List.of(audio), LocalUploads.started);
+		assertTrue(LocalImageChecks.pending.containsKey(first));
+		LocalImageChecks.postResult(first, .9f, true);
+		ShadowLooper.idleMainLooper();
+		assertEquals(List.of(audio), LocalUploads.started);
 		assertEquals(1, fragment.media.getMediaAttachmentsCount());
 	}
 

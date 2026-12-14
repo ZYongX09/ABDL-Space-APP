@@ -188,6 +188,8 @@ public class ComposeMediaViewController{
 		if(draft.isImage())
 			NsfwDetector.checkImage(activity.getApplicationContext(), uri,
 					(score, blocked)->onImageCheckResult(draft, score, blocked));
+		else if(!areThereAnyUploadingAttachments())
+			uploadNextQueuedAttachment();
 
 		fragment.updatePublishButtonState();
 		fragment.updateMediaPollStates();
