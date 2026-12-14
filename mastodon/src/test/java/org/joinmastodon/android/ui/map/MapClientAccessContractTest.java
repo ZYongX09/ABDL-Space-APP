@@ -20,6 +20,17 @@ public class MapClientAccessContractTest{
 	private static final String JAVA="src/main/java/org/joinmastodon/android/";
 	private String source(String file) throws Exception{ return Files.readString(Path.of(file)); }
 	private String fragment() throws Exception{ return source(JAVA+"fragments/discover/FriendMapFragment.java"); }
+	private org.w3c.dom.Document chineseCopy() throws Exception{
+		return DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(Path.of("src/main/res/values-zh-rCN/app_english.xml").toFile());
+	}
+	private String copy(org.w3c.dom.Document resources,String key){
+		var strings=resources.getElementsByTagName("string");
+		for(int i=0;i<strings.getLength();i++){
+			var item=(org.w3c.dom.Element)strings.item(i);
+			if(key.equals(item.getAttribute("name"))) return item.getTextContent();
+		}
+		throw new AssertionError("Missing localized string: "+key);
+	}
 	private String method(String source,String signature){
 		int start=source.indexOf(signature);
 		assertTrue("Missing method: "+signature,start>=0);
@@ -269,22 +280,30 @@ public class MapClientAccessContractTest{
 		assertFalse(shown.contains("sponsorBadge")); assertFalse(shown.contains("consent.accepted="));
 	}
 	@Test public void stopCopyNamesResetAndExplicitlyExcludesUserDataDeletionAndSystemPermissionReset() throws Exception{
-		String ui=source("src/main/res/values/map_ui.xml"),presence=source("src/main/res/values/map_presence.xml");
-		for(String required:new String[]{"停止使用本服务","撤下你已发布的地图位置","恢复首次使用引导","不会删除你的账号、帖子或其他用户数据","当前服务器尚不支持停止使用本服务","不会以仅隐藏位置代替停止服务"}) assertTrue(required,ui.contains(required));
-		assertTrue(presence.contains("不会重置系统定位权限")); assertTrue(presence.contains("以服务器最新设置为准"));
+		var resources=chineseCopy();
+		assertEquals("停止使用本服务",copy(resources,"map_ui_stop_service"));
+		String confirm=copy(resources,"map_ui_stop_service_confirm");
+		for(String required:new String[]{"撤下你已发布的地图位置","恢复首次使用引导","不会删除你的账号、帖子或其他用户数据"}) assertTrue(required,confirm.contains(required));
+		assertTrue(copy(resources,"map_ui_stop_service_unsupported").contains("当前服务器尚不支持停止使用本服务"));
+		assertTrue(copy(resources,"map_ui_stop_service_failed").contains("不会以仅隐藏位置代替停止服务"));
+		String agreement=copy(resources,"map_presence_privacy_body");
+		assertTrue(agreement.contains("不会重置系统定位权限")); assertTrue(agreement.contains("以服务器最新设置为准"));
 	}
 	@Test public void standaloneTitleIsRemovedWithoutChangingTabLabels() throws Exception{
 		assertTrue(method(fragment(),"void onCreate(").contains("setTitle(\"\")"));
 		assertFalse(fragment().contains("setTitle(R.string.map_presence_title)"));
 	}
 	@Test public void privacyCopyExplainsVisibilityPersistentLocationAndNoBrowsePaywall() throws Exception{
-		String presence=source("src/main/res/values/map_presence.xml"),ui=source("src/main/res/values/map_ui.xml");
-		for(String required:new String[]{"我同意以上协议","按你选择的精度和可见性","离线或退出登录不会自动隐藏或删除位置","手动隐藏位置或删除账号","滚动至底部","不受城市或赞助身份限制"}) assertTrue(required,presence.contains(required));
-		for(String misleading:new String[]{"普通用户只能查看","仅限定位所在城市","允许的地图范围","已显示的合法地图数据会保留"}){
-			assertFalse(misleading,presence.contains(misleading)); assertFalse(misleading,ui.contains(misleading));
+		var resources=chineseCopy();
+		String agreement=copy(resources,"map_presence_privacy_body");
+		for(String required:new String[]{"我同意以上协议","按你选择的精度和可见性","离线或退出登录不会自动隐藏或删除位置","手动隐藏位置或删除账号","滚动至底部","不受城市或赞助身份限制"}) assertTrue(required,agreement.contains(required));
+		var strings=resources.getElementsByTagName("string");
+		for(int i=0;i<strings.getLength();i++){
+			var item=(org.w3c.dom.Element)strings.item(i);
+			String key=item.getAttribute("name");
+			if(!key.startsWith("map_presence_") && !key.startsWith("map_ui_")) continue;
+			String text=item.getTextContent();
+			for(String misleading:new String[]{"普通用户只能查看","仅限定位所在城市","允许的地图范围","已显示的合法地图数据会保留"}) assertFalse(key+": "+misleading,text.contains(misleading));
 		}
-		DocumentBuilderFactory factory=DocumentBuilderFactory.newInstance();
-		factory.newDocumentBuilder().parse(Path.of("src/main/res/values/map_presence.xml").toFile());
-		factory.newDocumentBuilder().parse(Path.of("src/main/res/values/map_ui.xml").toFile());
 	}
 }
