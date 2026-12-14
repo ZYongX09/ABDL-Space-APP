@@ -41,6 +41,7 @@ import org.joinmastodon.android.fragments.settings.BabyVerificationFragment;
 import org.joinmastodon.android.fragments.sponsors.SponsorCenterFragment;
 import org.joinmastodon.android.model.map.MapModels;
 import org.joinmastodon.android.ui.M3AlertDialogBuilder;
+import org.joinmastodon.android.ui.compose.navigation.MapNavigationBackdrop;
 import org.joinmastodon.android.ui.map.FriendMapOverlay;
 import org.joinmastodon.android.ui.map.MapDeviceLocation;
 import org.joinmastodon.android.ui.map.MapProvider;
@@ -67,11 +68,16 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		backdropSource=source; backdropSnapshot=source!=null && snapshot!=null && !snapshot.isRecycled()?snapshot:null;
 		if(mapBackdropListener!=null) mapBackdropListener.onMapBackdropChanged(backdropSource,backdropSnapshot);
 	}
+	@Nullable public MapNavigationBackdrop getMapGlassFrames(){
+		return overlay==null ? null : overlay.glassFrames();
+	}
 	private void publishProviderBackdrop(){
-		// Keep the last completed SDK frame while the camera is moving; replace it only after a fresh capture.
 		View source=baseMapAllowed() && provider!=null && provider.isReady()?provider.getSampleSource():null;
-		if(source==null) publishBackdrop(null,null);
-		else if(backdropSource!=source) publishBackdrop(source,null);
+		if(backdropSource!=source){
+			snapshotGeneration++;
+			if(overlay!=null) overlay.setSampleSource(source);
+			publishBackdrop(source,null);
+		}
 	}
 	private static final int LOCATION_REQUEST=7041;
 	// The privacy summary shows fully only on the first map open of this app process.
@@ -92,7 +98,7 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 	private boolean destroyed=true,resumed,tabVisible,active,picking,snapshotBusy,returningFromGate;
 	private SponsorNoticeSheet sponsorSheet;
 	private AlertDialog stopServiceDialog;
-	private boolean publishOnLocation,snapshotPending;
+	private boolean publishOnLocation,snapshotPending,cameraMoving;
 	private int generation,queryGeneration,snapshotGeneration,snapshotRequest,topInset,bottomInset;
 	private Runnable viewportDebounce,snapshotDebounce,snapshotTimeout;
 	private Bundle providerState;
@@ -196,7 +202,7 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		}
 		overlay.hideAccessGate();
 		if(provider==null) startProvider(preferredProvider);
-		else{ provider.onResume(); overlay.setSampleSource(provider.getSampleSource()); publishProviderBackdrop(); scheduleSnapshot(); }
+		else{ provider.onResume(); publishProviderBackdrop(); scheduleSnapshot(); }
 		return personalDataAllowed();
 	}
 	private MapProvider.CameraState neutralCamera(){ return new MapProvider.CameraState(18,73,54,135,35,105,5,null); }
@@ -228,8 +234,8 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 			current.initialize(this);
 			// initialize may synchronously fail and replace/destroy this provider.
 			if(provider!=current || !baseMapAllowed()) return;
-			current.renderSafe(visiblePoints); current.onResume(); overlay.setProvider(chosen); overlay.setSampleSource(current.getSampleSource());
-			if(camera!=null) current.setCamera(camera);
+			current.renderSafe(visiblePoints); current.onResume(); overlay.setProvider(chosen);
+			if(camera!=null) moveCamera(camera);
 			publishProviderBackdrop(); scheduleSnapshot();
 		}catch(RuntimeException | LinkageError error){ onProviderError("sdk_init_failed"); }
 	}
@@ -306,12 +312,12 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 	private void centerOnDevice(double lat,double lng){
 		if(!personalDataAllowed() || provider==null) return;
 		lastCamera=new MapProvider.CameraState(lat-.05,lng-.05,lat+.05,lng+.05,lat,lng,11,null);
-		provider.setCamera(lastCamera);
+		moveCamera(lastCamera);
 	}
 	private void centerOnSelf(){
 		if(!personalDataAllowed() || self==null || provider==null) return;
 		MapProvider.CameraState camera=new MapProvider.CameraState(self.lat-.05,self.lng-.05,self.lat+.05,self.lng+.05,self.lat,self.lng,11,null);
-		lastCamera=camera; provider.setCamera(camera); provider.showFuzzArea(self);
+		lastCamera=camera; moveCamera(camera); provider.showFuzzArea(self);
 	}
 	@Override public void visibility(String value){
 		if(!personalDataAllowed() || !MapModels.validVisibility(value)) return;
@@ -424,11 +430,11 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 	@Override public void onLocationSelected(double lat,double lng){
 		if(!personalDataAllowed()) return;
 		if(!settings.canChooseLocation){ sponsor(); return; }
-		beginPin(); if(picking && provider!=null) provider.setCamera(new MapProvider.CameraState(lat-.03,lng-.03,lat+.03,lng+.03,lat,lng,13,null));
+		beginPin(); if(picking && provider!=null) moveCamera(new MapProvider.CameraState(lat-.03,lng-.03,lat+.03,lng+.03,lat,lng,13,null));
 	}
 	@Override public void focus(MapModels.Point point){
 		if(!personalDataAllowed() || provider==null || point==null) return;
-		provider.setCamera(new MapProvider.CameraState(point.lat-.03,point.lng-.03,point.lat+.03,point.lng+.03,point.lat,point.lng,13,null));
+		moveCamera(new MapProvider.CameraState(point.lat-.03,point.lng-.03,point.lat+.03,point.lng+.03,point.lat,point.lng,13,null));
 		provider.selectPoint(point.id); provider.showFuzzArea(point);
 	}
 	@Override public void profile(MapModels.Point point){
@@ -453,22 +459,43 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		});
 		sponsorSheet.setOnDismissListener(dialog->sponsorSheet=null); sponsorSheet.show();
 	}
-	@Override public void onMapReady(){ if(baseMapAllowed() && provider!=null){ if(personalDataAllowed() && lastCamera!=null) provider.setCamera(lastCamera); publishProviderBackdrop(); scheduleSnapshot(); queryCurrentViewport(); } }
+	private void invalidateCameraSnapshot(){
+		snapshotGeneration++; snapshotPending=false;
+		if(snapshotDebounce!=null) main.removeCallbacks(snapshotDebounce);
+	}
+	private void moveCamera(MapProvider.CameraState camera){
+		invalidateCameraSnapshot();
+		provider.setCamera(camera);
+		// Both SDKs use a non-animated move here; an unchanged camera may emit no idle callback.
+		scheduleSnapshot();
+	}
+	@Override public void onMapReady(){
+		if(!baseMapAllowed() || provider==null) return;
+		cameraMoving=false;
+		publishProviderBackdrop();
+		if(personalDataAllowed() && lastCamera!=null) moveCamera(lastCamera);
+		scheduleSnapshot(); queryCurrentViewport();
+	}
 	@Override public void onCameraMove(){
 		if(!baseMapAllowed()) return;
-		snapshotGeneration++;
-		if(overlay!=null && personalDataAllowed()) overlay.onCameraMoved();
+		cameraMoving=true; invalidateCameraSnapshot();
 		publishProviderBackdrop();
+		if(overlay!=null && personalDataAllowed()) overlay.onCameraMoved();
 	}
 	public View getMapSampleView(){ return baseMapAllowed() && provider!=null?provider.getSampleSource():null; }
 	@Override public void onCameraIdle(MapProvider.CameraState camera){
-		if(!baseMapAllowed() || camera==null) return;
-		snapshotGeneration++; scheduleSnapshot();
-		if(!personalDataAllowed() || picking) return;
+		if(!baseMapAllowed()) return;
+		cameraMoving=false; snapshotGeneration++;
+		publishProviderBackdrop();
+		if(overlay!=null && personalDataAllowed()) overlay.onCameraMoved();
+		scheduleSnapshot(); scheduleViewport(camera);
+	}
+	private void scheduleViewport(MapProvider.CameraState camera){
+		if(camera==null || !personalDataAllowed() || picking) return;
 		if(viewportDebounce!=null) main.removeCallbacks(viewportDebounce);
 		viewportDebounce=()->queryViewport(camera); main.postDelayed(viewportDebounce,400);
 	}
-	private void queryCurrentViewport(){ if(personalDataAllowed() && provider!=null && provider.isReady()){ MapProvider.CameraState camera=provider.getCamera(); if(camera!=null) onCameraIdle(camera); } }
+	private void queryCurrentViewport(){ if(personalDataAllowed() && provider!=null && provider.isReady()) scheduleViewport(provider.getCamera()); }
 	private void queryViewport(MapProvider.CameraState camera){
 		if(!personalDataAllowed()) return;
 		if(viewportRequest!=null) viewportRequest.cancel(); int expected=generation,query=++queryGeneration;
@@ -502,36 +529,42 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 	@Override public void onProviderError(String code){ if(baseMapAllowed()){ overlay.setMessage(getString(R.string.map_presence_switching),false); startProvider(preferredProvider); } }
 	@Override public void panelChanged(int top,int bottom){ if(provider!=null) provider.setContentInsets(top,bottom); }
 	private void scheduleSnapshot(){
-		if(!baseMapAllowed() || provider==null || !provider.isReady()
+		if(cameraMoving || !baseMapAllowed() || provider==null || !provider.isReady()
 				|| (mapBackdropListener==null && access!=MapModels.Access.VERIFICATION && !GlobalUserPreferences.isIosLiquidNavigationEnabled())) return;
 		snapshotPending=true;
 		if(snapshotBusy) return;
-		if(snapshotDebounce!=null) main.removeCallbacks(snapshotDebounce); snapshotDebounce=this::sampleMap; main.postDelayed(snapshotDebounce,300);
+		int sample=snapshotGeneration;
+		if(snapshotDebounce!=null) main.removeCallbacks(snapshotDebounce);
+		snapshotDebounce=()->sampleMap(sample); main.postDelayed(snapshotDebounce,300);
 	}
-	private void sampleMap(){
-		if(!baseMapAllowed() || provider==null || !provider.isReady()) return;
+	private void sampleMap(int sample){
+		if(cameraMoving || sample!=snapshotGeneration || !baseMapAllowed() || provider==null || !provider.isReady()) return;
 		if(snapshotBusy){ snapshotPending=true; return; }
 		snapshotPending=false;
-		MapProvider current=provider; View source=current.getSampleSource();
-		int expected=generation,sample=snapshotGeneration,request=++snapshotRequest; snapshotBusy=true;
+		MapProvider current=provider;
+		publishProviderBackdrop();
+		View source=backdropSource;
+		if(source==null) return;
+		int expected=generation,stable=snapshotGeneration,request=++snapshotRequest; snapshotBusy=true;
 		snapshotTimeout=()->{
 			if(live(expected) && current==provider && request==snapshotRequest){
 				snapshotRequest++; snapshotBusy=false; publishProviderBackdrop();
-				if(snapshotPending || sample!=snapshotGeneration) scheduleSnapshot();
+				if(snapshotPending || stable!=snapshotGeneration) scheduleSnapshot();
 			}
 		}; main.postDelayed(snapshotTimeout,2500);
 		current.requestSnapshot(bitmap->main.post(()->{
 			if(!live(expected) || !baseMapAllowed() || current!=provider || request!=snapshotRequest) return;
 			snapshotRequest++; snapshotBusy=false; if(snapshotTimeout!=null) main.removeCallbacks(snapshotTimeout);
-			if(sample!=snapshotGeneration){ scheduleSnapshot(); return; }
+			publishProviderBackdrop();
+			if(cameraMoving || stable!=snapshotGeneration || source!=backdropSource){ scheduleSnapshot(); return; }
 			Bitmap safe=bitmap!=null && !bitmap.isRecycled()?bitmap:null;
 			if(safe!=null){ overlay.setSnapshot(safe); publishBackdrop(source,safe); }
-			if(snapshotPending || sample!=snapshotGeneration) scheduleSnapshot();
+			if(snapshotPending) scheduleSnapshot();
 		}));
 	}
 	private void clearSnapshotWork(){
-			snapshotGeneration++; snapshotRequest++; snapshotBusy=false; snapshotPending=false;
-			if(snapshotDebounce!=null) main.removeCallbacks(snapshotDebounce); if(snapshotTimeout!=null) main.removeCallbacks(snapshotTimeout);
+		snapshotGeneration++; snapshotRequest++; snapshotBusy=false; snapshotPending=false; cameraMoving=false;
+		if(snapshotDebounce!=null) main.removeCallbacks(snapshotDebounce); if(snapshotTimeout!=null) main.removeCallbacks(snapshotTimeout);
 	}
 	private void cancelAll(){
 		if(viewportDebounce!=null) main.removeCallbacks(viewportDebounce);

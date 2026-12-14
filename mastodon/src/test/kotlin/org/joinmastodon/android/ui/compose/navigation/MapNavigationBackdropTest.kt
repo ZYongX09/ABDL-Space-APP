@@ -25,7 +25,9 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
 import top.yukonga.miuix.kmp.blur.Backdrop
+import java.util.concurrent.TimeUnit
 import java.lang.reflect.Proxy
 import java.util.function.IntConsumer
 import java.util.function.IntPredicate
@@ -61,7 +63,7 @@ class MapNavigationBackdropTest {
         try {
             controller.setMapBackdropActive(true, .2f)
             assertEquals(Color.TRANSPARENT, render(controller.currentBackdrop, map, 20, 120))
-            controller.setMapBackdrop(map, solid(Color.GREEN))
+            controller.setMapBackdrop(MapNavigationBackdrop().apply { update(map, solid(Color.GREEN)) })
             assertEquals(Color.GREEN, render(controller.currentBackdrop, map, 20, 120))
             controller.setBackdropBitmap(solid(Color.RED))
             controller.setBackdropBitmap(null) // Capture budget pauses must not clear the map image.
@@ -76,12 +78,13 @@ class MapNavigationBackdropTest {
         try {
             controller.setBackdropBitmap(solid(Color.RED))
             controller.setMapBackdropActive(true, .2f)
-            controller.setMapBackdrop(map, solid(Color.GREEN))
+            controller.setMapBackdrop(MapNavigationBackdrop().apply { update(map, solid(Color.GREEN)) })
             val oldMapBackdrop = controller.currentBackdrop
             controller.setMapBackdropActive(false, -1f)
-            assertEquals(Color.TRANSPARENT, render(oldMapBackdrop, map, 4, 4))
+            assertNotSame(oldMapBackdrop, controller.currentBackdrop)
+            assertEquals(Color.GREEN, render(oldMapBackdrop, map, 4, 4)) // Navigation did not clear the overlay's borrowed frame.
             assertEquals(Color.TRANSPARENT, render(controller.currentBackdrop, map, 4, 4))
-            controller.setMapBackdrop(map, solid(Color.RED)) // A late SDK result after exit is ignored.
+            controller.setMapBackdrop(MapNavigationBackdrop().apply { update(map, solid(Color.RED)) }) // A late SDK result after exit is ignored.
             controller.setBackdropBitmap(solid(Color.BLUE))
             assertEquals(Color.BLUE, renderAt(controller.currentBackdrop, 0, 0))
             controller.setMapBackdropActive(true, .2f)
@@ -169,6 +172,64 @@ class MapNavigationBackdropTest {
         backdrop.clear()
     }
 
+    @Test fun oneReadbackPerAnimationFrameUpdatesAllStylesAndClearCancelsIt() {
+        val texture = FakeTexture(activity)
+        map.addView(texture, FrameLayout.LayoutParams(60, 120))
+        layout()
+        val backdrop = MapNavigationBackdrop()
+        backdrop.update(map, solid(Color.GREEN))
+        repeat(15) { backdrop.requestFrame(host) }
+        assertEquals(0, texture.readbacks)
+        ShadowLooper.idleMainLooper(32, TimeUnit.MILLISECONDS)
+        assertEquals(1, texture.readbacks)
+        val composers: List<Backdrop> = listOf(backdrop, object : Backdrop {
+            override val isCoordinatesDependent = true
+            override fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBackdrop(density: Density, coordinates: LayoutCoordinates?, layerBlock: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)?, downscaleFactor: Int) {
+                with(backdrop.colorOs) { drawBackdrop(density, coordinates, layerBlock, downscaleFactor) }
+            }
+        }, object : Backdrop {
+            override val isCoordinatesDependent = true
+            override fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBackdrop(density: Density, coordinates: LayoutCoordinates?, layerBlock: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)?, downscaleFactor: Int) {
+                with(backdrop.hyperOs) { drawBackdrop(density, coordinates, layerBlock, downscaleFactor.toFloat()) }
+            }
+        })
+        for (composer in composers) assertEquals(Color.RED, render(composer, texture, 10, 50))
+        texture.color = Color.BLUE
+        repeat(15) { backdrop.requestFrame(host) }
+        ShadowLooper.idleMainLooper(32, TimeUnit.MILLISECONDS)
+        for (composer in composers) assertEquals(Color.BLUE, render(composer, texture, 10, 50))
+        assertEquals(2, texture.readbacks)
+        backdrop.requestFrame(host)
+        backdrop.clear()
+        ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+        assertEquals(2, texture.readbacks)
+        for (composer in composers) assertEquals(Color.TRANSPARENT, render(composer, texture, 10, 50))
+    }
+
+    @Test fun idleSdkSnapshotSupersedesLivePixelsEvenWhenTheRootIsTheTexture() {
+        val texture = FakeTexture(activity)
+        map.addView(texture, FrameLayout.LayoutParams(60, 120))
+        layout()
+        val backdrop = MapNavigationBackdrop()
+        backdrop.update(texture, solid(Color.GREEN))
+        backdrop.captureLiveFrame()
+        assertEquals(Color.RED, render(backdrop, texture, 10, 50))
+        backdrop.requestFrame(host)
+        backdrop.update(texture, solid(Color.BLUE))
+        ShadowLooper.idleMainLooper(32, TimeUnit.MILLISECONDS)
+        assertEquals(1, texture.readbacks)
+        assertEquals(Color.BLUE, render(backdrop, texture, 10, 50))
+        texture.color = Color.YELLOW
+        backdrop.requestFrame(host)
+        ShadowLooper.idleMainLooper(32, TimeUnit.MILLISECONDS)
+        assertEquals(Color.YELLOW, render(backdrop, texture, 10, 50))
+        backdrop.requestFrame(host)
+        backdrop.releaseLiveFrames()
+        ShadowLooper.idleMainLooper(32, TimeUnit.MILLISECONDS)
+        assertEquals(2, texture.readbacks)
+        assertEquals(Color.BLUE, render(backdrop, texture, 10, 50))
+    }
+
     @Test fun textureSubtreeCoordinatesAreIndependentOfSdkSnapshotCoordinates() {
         val texture = FakeTexture(activity)
         texture.twoColors = true
@@ -243,8 +304,10 @@ class MapNavigationBackdropTest {
         var failReadback = false
         var color = Color.RED
         var twoColors = false
+        var readbacks = 0
         override fun isAvailable() = available
         override fun getBitmap(bitmap: Bitmap): Bitmap {
+            readbacks++
             if (failReadback) throw IllegalStateException("SurfaceTexture was destroyed")
             bitmap.eraseColor(color)
             if (twoColors) android.graphics.Canvas(bitmap).drawRect(0f, bitmap.height / 2f, bitmap.width.toFloat(), bitmap.height.toFloat(), android.graphics.Paint().apply { color = Color.BLUE })

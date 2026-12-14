@@ -4,6 +4,7 @@ import android.content.Context;
 import android.view.View;
 
 import org.joinmastodon.android.CompatibilityTestApplication;
+import org.joinmastodon.android.ui.compose.navigation.MapNavigationBackdrop;
 import org.joinmastodon.android.R;
 import org.junit.Before;
 import org.junit.Test;
@@ -23,26 +24,25 @@ public class MapGlassMaterialTest{
 		V.setApplicationContext(context);
 	}
 
-	// Regression for the 2026-10-11 crash: tab wiring calls setSampleSource before any snapshot
-	// update has created the liquid surface, so the call must not dereference it.
-	@Test public void sampleSourceBeforeFirstSnapshotDoesNotCrash(){
+	@Test public void frameSourceCanArriveBeforeTheFirstSnapshot(){
 		MapGlassMaterial material=new MapGlassMaterial(context,24,false);
 		try{
 			material.setCornerRadius(24f);
 			material.setCornerRadius(18.5f);
 			material.setCornerRadius(-1f);
-			material.setSampleSource(new View(context));
-			material.setSampleSource(null);
-			material.update(null,0,0);
-			material.setSampleSource(new View(context));
+			MapNavigationBackdrop frames=new MapNavigationBackdrop();
+			frames.update(new View(context),null);
+			material.update(frames);
+			material.update(null);
+			material.update(frames);
 		}finally{ material.dispose(); }
 	}
 
 	@Test public void disposeToleratesRepeatedCallsAndLateSource(){
 		MapGlassMaterial material=new MapGlassMaterial(context,24,false);
 		material.dispose();
-		material.setSampleSource(new View(context));
-		material.update(null,0,0);
+		material.update(new MapNavigationBackdrop());
+		material.update(null);
 		material.dispose();
 		material.dispose();
 	}

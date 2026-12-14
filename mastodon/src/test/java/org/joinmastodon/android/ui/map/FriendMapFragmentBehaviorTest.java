@@ -410,6 +410,43 @@ public class FriendMapFragmentBehaviorTest{
         fragment.onCameraIdle(provider.getCamera());
         assertSame(first,snapshots.get(snapshots.size()-1));
     }
+    @Test public void cameraMotionCancelsDebounceAndRejectsAReadbackFromThePreviousIdle() throws Exception{
+        accepted(); settings.babyVerified=true; settings.visibilityConfirmed=true; reply(last(),settings);
+        RecordingProvider provider=Providers.current;
+        fragment.onCameraMove();
+        ReflectionHelpers.callInstanceMethod(fragment,"queryCurrentViewport");
+        ShadowLooper.idleMainLooper(350,TimeUnit.MILLISECONDS);
+        assertNull(provider.snapshot);
+
+        fragment.onCameraIdle(provider.getCamera());
+        ShadowLooper.idleMainLooper(350,TimeUnit.MILLISECONDS);
+        Consumer<Bitmap> stale=provider.snapshot;
+        assertNotNull(stale);
+        fragment.onCameraMove();
+        stale.accept(Bitmap.createBitmap(8,8,Bitmap.Config.ARGB_8888)); ShadowLooper.idleMainLooper(350,TimeUnit.MILLISECONDS);
+        assertNull(snapshots.get(snapshots.size()-1));
+        assertSame(stale,provider.snapshot);
+
+        fragment.onCameraIdle(provider.getCamera());
+        ShadowLooper.idleMainLooper(350,TimeUnit.MILLISECONDS);
+        assertNotSame(stale,provider.snapshot);
+        Bitmap next=Bitmap.createBitmap(8,8,Bitmap.Config.ARGB_8888);
+        provider.snapshot.accept(next); ShadowLooper.idleMainLooper();
+        assertSame(next,snapshots.get(snapshots.size()-1));
+    }
+    @Test public void aChangedSampleViewIsBoundBeforePublishingAndRejectsOldSnapshot() throws Exception{
+        accepted(); settings.babyVerified=true; settings.visibilityConfirmed=true; reply(last(),settings);
+        RecordingProvider provider=Providers.current;
+        ShadowLooper.idleMainLooper(350,TimeUnit.MILLISECONDS);
+        Consumer<Bitmap> old=provider.snapshot;
+        assertNotNull(old);
+        View replacement=new View(activity);
+        provider.host.removeView(provider.map); provider.host.addView(replacement); provider.map=replacement;
+        old.accept(Bitmap.createBitmap(8,8,Bitmap.Config.ARGB_8888)); ShadowLooper.idleMainLooper();
+        assertSame(replacement,sources.get(sources.size()-1));
+        assertSame(replacement,ReflectionHelpers.getField(overlay(),"sampleSource"));
+        assertNull(snapshots.get(snapshots.size()-1));
+    }
     @Test public void snapshotTimeoutRejectsLateBitmapAndPreservesPublishedSnapshot() throws Exception{
         accepted(); settings.babyVerified=true; settings.visibilityConfirmed=true; reply(last(),settings);
         ShadowLooper.idleMainLooper(350,TimeUnit.MILLISECONDS); Consumer<Bitmap> late=Providers.current.snapshot;
@@ -436,7 +473,7 @@ public class FriendMapFragmentBehaviorTest{
         @Implementation public static MapProvider create(Context context,String id){ return current=new RecordingProvider(context); }
     }
     private static final class RecordingProvider implements MapProvider{
-        final FrameLayout host; final View map; CameraState camera; Consumer<Bitmap> snapshot;
+        final FrameLayout host; View map; CameraState camera; Consumer<Bitmap> snapshot;
         final List<MapModels.Point> rendered=new ArrayList<>(); MapModels.Point fuzz; boolean destroyed; int pauses;
         RecordingProvider(Context context){ host=new FrameLayout(context); map=new View(context); host.addView(map); }
         public View getView(){ return host; } public View getSampleSource(){ return map; }

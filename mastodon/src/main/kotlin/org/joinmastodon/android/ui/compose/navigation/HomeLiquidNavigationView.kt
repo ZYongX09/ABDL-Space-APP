@@ -19,7 +19,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
@@ -97,10 +96,11 @@ class HomeLiquidNavigationController @JvmOverloads constructor(
 	private var diaperBadgeVisibleState by mutableStateOf(false)
 	private var bottomInsetState by mutableIntStateOf(0)
 	private var mapBackdropActive by mutableStateOf(false)
-	private var mapSourceState by mutableStateOf<View?>(null)
 	private var fillAlphaState by mutableStateOf(-1f)
 	private val backdrop = ViewBitmapBackdrop()
-	private val mapBackdrop = MapNavigationBackdrop()
+	private val emptyMapBackdrop = MapNavigationBackdrop()
+	private var mapFrames by mutableStateOf<MapNavigationBackdrop?>(null)
+	private val mapBackdrop get() = mapFrames ?: emptyMapBackdrop
 	private var hardwareBackdropState by mutableStateOf<NativeGlassBackdrop?>(null)
 	internal val currentBackdrop: top.yukonga.miuix.kmp.blur.Backdrop
 		get() = if (mapBackdropActive) mapBackdrop else backdrop
@@ -140,24 +140,20 @@ class HomeLiquidNavigationController @JvmOverloads constructor(
 	/** Enter map mode even during LOADING: a normal strip must never replace a map sample. */
 	fun setMapBackdropActive(active: Boolean, fillAlpha: Float) {
 		if (mapBackdropActive != active) {
-			mapBackdrop.clear()
-			mapSourceState = null
+			mapFrames = null
 			backdrop.update(null) // Do not resurrect the previous tab's capture when leaving the map.
 		}
 		mapBackdropActive = active
 		fillAlphaState = if (active) fillAlpha else -1f
 	}
 
-	/** The source's window origin and size describe the complete SDK snapshot. */
-	fun setMapBackdrop(source: View?, snapshot: Bitmap?) {
-		if (!mapBackdropActive) return
-		mapSourceState = source
-		mapBackdrop.update(source, snapshot)
+	/** Borrow the overlay frame source; navigation must not clear or drive it. */
+	fun setMapBackdrop(frames: MapNavigationBackdrop?) {
+		if (mapBackdropActive) mapFrames = frames
 	}
 
 	fun dispose() {
-		mapBackdrop.clear()
-		mapSourceState = null
+		mapFrames = null
 		backdrop.update(null)
 		hardwareBackdropState = null
 		view.disposeComposition()
@@ -166,17 +162,6 @@ class HomeLiquidNavigationController @JvmOverloads constructor(
 	@Composable
 	private fun HomeLiquidNavigationContent() {
 		val selectedIndex = HomeNavigationTabs.indexOf(selectedTabState)
-		// Cancels on map exit/source replacement/composition detach. Only map pixels are read;
-		// source.draw cannot capture an SDK TextureView and is never used for this backdrop.
-		LaunchedEffect(mapBackdropActive, mapSourceState) {
-			// HyperOS and ColorOS reuse the SDK snapshot without a synchronous TextureView read each frame.
-			if (style == LiquidGlassStyle.IOS && mapBackdropActive && mapSourceState != null) {
-				while (true) {
-					withFrameNanos { }
-					mapBackdrop.captureLiveFrame()
-				}
-			}
-		}
 		val items = listOf(
 			NavigationItem(androidx.compose.ui.res.stringResource(R.string.tab_home), androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_tab_rating)),
 			NavigationItem(view.context.getString(R.string.messages), androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_tab_messages)),
@@ -294,7 +279,7 @@ class HomeLiquidNavigationController @JvmOverloads constructor(
 				}
 			})
 		}
-		val sampled = if (mapBackdropActive) mapBackdrop.hyperOs
+		val sampled = if (mapBackdropActive) mapBackdrop.hyperOs.takeIf { mapBackdrop.hasFrame }
 			else hardwareBackdropState?.takeIf { it.ready }
 		// AppKit consumes WindowInsets before the Compose child. Use the same placement rule
 		// as the example, with the inset this controller receives from the native host.

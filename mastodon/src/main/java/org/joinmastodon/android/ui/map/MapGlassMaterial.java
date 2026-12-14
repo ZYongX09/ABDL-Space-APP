@@ -1,7 +1,6 @@
 package org.joinmastodon.android.ui.map;
 
 import android.content.Context;
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -12,19 +11,18 @@ import org.joinmastodon.android.GlobalUserPreferences;
 import org.joinmastodon.android.R;
 import org.joinmastodon.android.sponsors.SponsorUi;
 import org.joinmastodon.android.ui.compose.navigation.MapGlassSurface;
+import org.joinmastodon.android.ui.compose.navigation.MapNavigationBackdrop;
 import org.joinmastodon.android.ui.utils.UiUtils;
 
 import me.grishka.appkit.utils.V;
 
 /** Shader content is hardware-only; software backdrop capture receives the ordinary material. */
-	final class MapGlassMaterial{
+final class MapGlassMaterial{
 	private final GlassFrame view;
 	private float radius;
 	private final boolean large;
 	private final float fillAlphaOverride;
 	private MapGlassSurface liquid;
-	// The live map view can arrive before the first snapshot creates the liquid surface.
-	private View pendingSource;
 
 	MapGlassMaterial(Context context,int radius,boolean large){ this(context,radius,large,-1f); }
 
@@ -46,33 +44,26 @@ import me.grishka.appkit.utils.V;
 		view.invalidate();
 	}
 
-	void update(Bitmap bitmap,int left,int top){
+	void update(MapNavigationBackdrop frames){
 		boolean supported=MapGlassPolicy.supportsLiquid(Build.VERSION.SDK_INT,view.isHardwareAccelerated(),
-				GlobalUserPreferences.isIosLiquidNavigationEnabled(),bitmap!=null && !bitmap.isRecycled());
+				GlobalUserPreferences.isIosLiquidNavigationEnabled(),frames!=null);
 		if(supported){
 			if(liquid==null){
 				liquid=new MapGlassSurface(view.getContext(),Math.round(radius),large,fillAlphaOverride);
 				liquid.setCornerRadius(radius);
 				view.addView(liquid.getView(),new FrameLayout.LayoutParams(-1,-1));
-				if(pendingSource!=null) liquid.setSampleSource(pendingSource);
 			}
 			view.setLiquidVisible(true);
-			liquid.getView().setVisibility(View.VISIBLE); liquid.update(bitmap,left,top);
+			liquid.getView().setVisibility(View.VISIBLE); liquid.update(frames);
 		}else{
 			view.setLiquidVisible(false);
-			if(liquid!=null){ liquid.update(null,left,top); liquid.getView().setVisibility(View.GONE); }
+			if(liquid!=null){ liquid.update(null); liquid.getView().setVisibility(View.GONE); }
 		}
 		view.invalidate();
 	}
 
-	void setSampleSource(View source){
-		pendingSource=source;
-		if(liquid!=null) liquid.setSampleSource(source);
-	}
-
 	void dispose(){
 		if(liquid!=null){ liquid.dispose(); view.removeAllViews(); liquid=null; }
-		pendingSource=null;
 		view.liquidVisible=false;
 	}
 

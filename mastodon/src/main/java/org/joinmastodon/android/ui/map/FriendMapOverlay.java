@@ -37,6 +37,7 @@ import org.joinmastodon.android.GlobalUserPreferences;
 import org.joinmastodon.android.R;
 import org.joinmastodon.android.model.map.MapModels;
 import org.joinmastodon.android.sponsors.SponsorUi;
+import org.joinmastodon.android.ui.compose.navigation.MapNavigationBackdrop;
 import org.joinmastodon.android.ui.utils.UiUtils;
 
 /** Map content stays interactive outside the controls and the embedded sheet. */
@@ -80,6 +81,8 @@ public final class FriendMapOverlay extends FrameLayout{
 	private LinearLayout gateColumn;
 	private MapModels.Access access=MapModels.Access.READY;
 	private View sampleSource;
+	private Bitmap sdkSnapshot;
+	private final MapNavigationBackdrop glassFrames=new MapNavigationBackdrop();
 	private boolean hasSnapshot, consentRead, consentLayoutReady, pendingEnterDefaults;
 	private final View gateBlanket;
 	private Button consentButton;
@@ -303,21 +306,45 @@ public final class FriendMapOverlay extends FrameLayout{
 		if(sheetState.back()){ rebuild(true); return true; } return false;
 	}
 	public MapSheetState state(){ return sheetState; }
+	public MapNavigationBackdrop glassFrames(){ return glassFrames; }
 	public void setSnapshot(Bitmap bitmap){
-		hasSnapshot=bitmap!=null&&!bitmap.isRecycled(); updateGateBackdrop();
-		int[] origin=new int[2]; mapHost.getLocationInWindow(origin);
-		for(MapGlassMaterial material:materials) material.update(bitmap,origin[0],origin[1]);
+		sdkSnapshot=bitmap!=null&&!bitmap.isRecycled() ? bitmap : null;
+		hasSnapshot=sdkSnapshot!=null;
+		updateGateBackdrop();
+		updateGlassFrames();
 	}
 	public void setSampleSource(View source){
-		sampleSource=source; updateGateBackdrop();
-		for(MapGlassMaterial material:materials) material.setSampleSource(source);
+		if(sampleSource==source) return;
+		sdkSnapshot=null; hasSnapshot=false; sampleSource=source;
+		updateGateBackdrop();
+		updateGlassFrames();
+		requestGlassFrame();
+	}
+	private void updateGlassFrames(){
+		boolean enabled=sampleSource!=null && liquidMorph();
+		if(enabled) glassFrames.update(sampleSource,sdkSnapshot);
+		else glassFrames.clear();
+		for(MapGlassMaterial material:materials) material.update(enabled ? glassFrames : null);
+	}
+	private void requestGlassFrame(){
+		if(sampleSource!=null && !accessBlocked() && liquidMorph()) glassFrames.requestFrame(this);
+	}
+	@Override protected void onAttachedToWindow(){ super.onAttachedToWindow(); updateGateBackdrop(); updateGlassFrames(); }
+	@Override protected void onWindowVisibilityChanged(int visibility){
+		super.onWindowVisibilityChanged(visibility);
+		if(visibility!=VISIBLE) glassFrames.releaseLiveFrames();
+		else if(isAttachedToWindow()) updateGlassFrames();
+	}
+	@Override protected void onDetachedFromWindow(){
+		sdkSnapshot=null; hasSnapshot=false; glassFrames.clear();
+		super.onDetachedFromWindow();
 	}
 	public void dispose(){
 		backStateListener=null;
 		if(animator!=null) animator.cancel();
 		if(privacyAnimator!=null) privacyAnimator.cancel();
 		if(Build.VERSION.SDK_INT>=31) mapHost.setRenderEffect(null);
-		sampleSource=null; hasSnapshot=false;
+		sampleSource=null; sdkSnapshot=null; hasSnapshot=false; glassFrames.clear();
 		for(MapGlassMaterial material:materials) material.dispose(); materials.clear();
 	}
 	public boolean privacyExpanded(){ return privacyExpanded; }
@@ -366,8 +393,8 @@ public final class FriendMapOverlay extends FrameLayout{
 			sheetState.setHeight(MapSheetState.Height.HALF); setPrivacyExpanded(true,true); rebuild(true);
 		}else setPrivacyExpanded(!privacyExpanded,true);
 	}
-	/** Kept for provider compatibility. Only real map gestures, not camera callbacks, resize UI. */
-	public void onCameraMoved(){}
+	/** Camera callbacks refresh the glass; only actual gestures resize the controls. */
+	public void onCameraMoved(){ requestGlassFrame(); }
 	private void onMapDragStarted(){
 		if(accessBlocked()) return;
 		if(privacyExpanded) setPrivacyExpanded(false,true);

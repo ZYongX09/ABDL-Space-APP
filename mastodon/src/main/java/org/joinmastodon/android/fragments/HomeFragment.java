@@ -1071,7 +1071,7 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 					|| navigationBackdropFragment!=ownedMap || friendMapFragment!=ownedMap
 					|| !parentActive || currentTab!=R.id.tab_map || content==null)
 				return;
-			ownedNavigation.setMapBackdrop(source,snapshot);
+			ownedNavigation.setMapBackdrop(source==null ? null : ownedMap.getMapGlassFrames());
 		});
 	}
 
