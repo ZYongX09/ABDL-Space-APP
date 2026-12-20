@@ -119,15 +119,19 @@ class MapAvatarRenderer{
 	}
 
 	int diameter(){ return Math.max(48,Math.round(48*context.getResources().getDisplayMetrics().density)); }
-	Bitmap cluster(int count){ return draw(null,Integer.toString(count)); }
+	Bitmap cluster(long count,boolean overview,boolean approximate){
+		String label=count<10_000 ? Long.toString(count) : org.joinmastodon.android.ui.utils.UiUtils.abbreviateNumber(count);
+		return draw(null,approximate ? "≈"+label : label,overview ? 0xff006962 : 0xff6657cd);
+	}
 
-	Bitmap draw(Drawable drawable,String initial){
+	Bitmap draw(Drawable drawable,String initial){ return draw(drawable,initial,0xff6657cd); }
+	private Bitmap draw(Drawable drawable,String initial,int fill){
 		int size=diameter();
 		Bitmap bitmap=Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888);
 		Canvas canvas=new Canvas(bitmap); Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
 		float center=size/2f, radius=center-3;
 		paint.setColor(Color.WHITE); canvas.drawCircle(center,center,center-1,paint);
-		paint.setColor(0xff6657cd); canvas.drawCircle(center,center,radius,paint);
+		paint.setColor(fill); canvas.drawCircle(center,center,radius,paint);
 		if(drawable!=null){
 			Drawable renderDrawable=drawable;
 			Bitmap softwareCopy=null;

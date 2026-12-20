@@ -101,6 +101,10 @@ public abstract class MastodonAPIRequest<T> extends APIRequest<T>{
 		if(!protectedContent) return true;
 		// Preserve the real current-account auth error; it is not a verification policy response.
 		if(error instanceof MastodonErrorResponse value && value.httpStatus==401) return contentOwner!=null && contentOwner.sameIdentity();
+		// An inconclusive header can retire the request generation. Map screens still need the
+		// error for the same credential to leave their loading state, never an old successful body.
+		if(this instanceof org.joinmastodon.android.api.requests.map.MapRequest<?>)
+			return contentOwner!=null && contentOwner.sameIdentity() && contentOwner.canDispatch();
 		return contentOwner!=null && contentOwner.isCurrent();
 	}
 

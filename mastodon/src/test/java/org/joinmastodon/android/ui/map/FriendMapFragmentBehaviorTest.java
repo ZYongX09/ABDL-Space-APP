@@ -484,15 +484,153 @@ public class FriendMapFragmentBehaviorTest{
         }
         return out;
     }
-    private MastodonAPIRequest<?> beginSync() throws Exception{
+    private MastodonAPIRequest<?> beginSync() throws Exception{ return beginSync(false); }
+    private MastodonAPIRequest<?> beginSync(boolean enhanced) throws Exception{
         accepted(); settings.visibility="hidden";settings.babyVerified=true; settings.visibilityConfirmed=true;
         settings.capabilities=new MapModels.Capabilities();settings.capabilities.canStopService=true;settings.capabilities.mapSync=1;
+        if(enhanced) settings.capabilities.mapFeatures=1;
         reply(last(),settings);
         assertEquals(1,ApiExecution.requests.size());
         Providers.current.setCamera(LOCAL);fragment.onCameraIdle(LOCAL);
         ShadowLooper.idleMainLooper(1700,TimeUnit.MILLISECONDS);
         assertEquals("open",syncBody(last()).get("intent").getAsString());
         return last();
+    }
+    private MapModels.Group overview(long ttl) throws Exception{ return overview(ttl,5000); }
+    private MapModels.Group overview(long ttl,int count) throws Exception{
+        var call=beginSync(true);var reply=syncReply(call,"overview",0,ttl);
+        var first=reply.tiles.get(0);MapModels.Group group=new MapModels.Group();
+        group.key=first.key;group.lat=LOCAL.centerLat();group.lng=LOCAL.centerLng();group.count=count;group.exact=true;
+        first.groups=List.of(group);reply(call,reply);
+        assertTrue(Providers.current.rendered.isEmpty());
+        assertEquals(count,((MapProvider.Overview)ReflectionHelpers.getField(overlay(),"overview")).people());
+        return group;
+    }
+    @Test public void overviewIsLocalUntilOpenedAndPrivatePagesDoNotPolluteTheMap() throws Exception{
+        var group=overview(60_000,7);int before=ApiExecution.requests.size();
+        for(int i=0;i<12;i++){
+            fragment.onCameraMove(); fragment.onCameraIdle(LOCAL);ShadowLooper.idleMainLooper(500,TimeUnit.MILLISECONDS);
+        }
+        assertEquals(before,ApiExecution.requests.size());fragment.onOverviewClick(group);
+        var call=last();assertEquals("members",syncBody(call).get("intent").getAsString());
+        var page=syncReply(call,"replace",5,30_000);page.tiles.get(0).nextCursor="next";page.tiles.get(0).complete=false;
+        reply(call,page);assertNotNull(ReflectionHelpers.getField(overlay(),"memberPage"));
+        var person=page.tiles.get(0).points.get(0);assertTrue(fragment.canInteract(person));
+        fragment.focus(person);assertEquals(LOCAL,Providers.current.getCamera());
+        fragment.overviewPage(true);var second=last();assertEquals("next",syncBody(second).get("cursor").getAsString());
+        fragment.overviewPage(true);assertSame(second,last());
+        var next=syncReply(second,"replace",2,10_000);
+        for(var point:next.tiles.get(0).points) point.id=point.account.id="1"+point.id;
+        reply(second,next);assertFalse(fragment.canInteract(person));assertTrue(fragment.canInteract(next.tiles.get(0).points.get(0)));
+        assertTrue(Providers.current.rendered.isEmpty());assertEquals(0,presenceWrites());
+        fragment.overviewPage(false);assertEquals("members",syncBody(last()).get("intent").getAsString());
+        var late=last();fragment.closeOverviewPage();reply(late,page);
+        assertNull(ReflectionHelpers.getField(overlay(),"memberPage"));assertNull(ReflectionHelpers.getField(fragment,"members"));
+    }
+    @Test public void emptyAreaExpiresWithoutPollingOrStillReportingZero() throws Exception{
+        var open=beginSync(true); reply(open,syncReply(open,"replace",0,10_000));
+        assertTrue((Boolean)ReflectionHelpers.getField(overlay(),"complete"));
+        ShadowLooper.idleMainLooper(12,TimeUnit.SECONDS);
+        assertSame(open,last()); assertFalse((Boolean)ReflectionHelpers.getField(overlay(),"complete"));
+        assertFalse((Boolean)ReflectionHelpers.getField(overlay(),"loading"));
+        fragment.refresh(); assertEquals("refresh",syncBody(last()).get("intent").getAsString());
+    }
+    @Test public void steadyPageProgressCanExceedThirtySecondsButNeverTheFirstLease() throws Exception{
+        var call=beginSync(true);
+        for(int n=0;n<8;n++){
+            ShadowLooper.idleMainLooper(4,TimeUnit.SECONDS);
+            assertFalse((Boolean)field(MastodonAPIRequest.class,"canceled").get(call));
+            var result=syncReply(call,"replace",1,60_000); var block=result.tiles.get(0);
+            block.points.get(0).account.id=block.points.get(0).id=String.valueOf(n+1);
+            if(n<7){ block.complete=false; block.nextCursor="page"+n; }
+            else block.snapshotToken="complete_snapshot";
+            reply(call,result);call=last();
+            if(n<7) assertTrue(Providers.current.rendered.isEmpty());
+        }
+        assertEquals(8,Providers.current.rendered.size());
+        ShadowLooper.idleMainLooper(30,TimeUnit.SECONDS);
+        assertTrue(Providers.current.rendered.isEmpty());
+    }
+    @Test public void memberPageRejectsRepeatedIdsAcrossWindows() throws Exception{
+        var group=overview(60_000,4); fragment.onOverviewClick(group);
+        var page=syncReply(last(),"replace",2,30_000);page.tiles.get(0).nextCursor="next";page.tiles.get(0).complete=false;
+        reply(last(),page); fragment.overviewPage(true); reply(last(),syncReply(last(),"replace",2,30_000));
+        assertNull(ReflectionHelpers.getField(fragment,"members")); assertNull(ReflectionHelpers.getField(overlay(),"memberPage"));
+        assertEquals("open",syncBody(last()).get("intent").getAsString());
+    }
+    @Test public void memberPageRejectsAnAccumulatedCountAboveTheAuthorizedGroup() throws Exception{
+        var group=overview(60_000,3); fragment.onOverviewClick(group);
+        var page=syncReply(last(),"replace",2,30_000);page.tiles.get(0).nextCursor="next";page.tiles.get(0).complete=false;
+        reply(last(),page); fragment.overviewPage(true); var second=syncReply(last(),"replace",2,30_000);
+        for(var p:second.tiles.get(0).points) p.id=p.account.id="4"+p.id;
+        reply(last(),second); assertNull(ReflectionHelpers.getField(fragment,"members"));
+        assertEquals("open",syncBody(last()).get("intent").getAsString());
+    }
+    @Test public void aLongRunOfEmptyMemberWindowsCanContinueOnDemand() throws Exception{
+        var group=overview(60_000,1); fragment.onOverviewClick(group);
+        for(int n=0;n<5;n++){
+            var page=syncReply(last(),"replace",0,30_000);page.tiles.get(0).nextCursor="skip"+n;page.tiles.get(0).complete=false;
+            reply(last(),page);
+        }
+        var stopped=last(); assertNotNull(ReflectionHelpers.getField(overlay(),"memberPage"));
+        fragment.overviewPage(true); assertNotSame(stopped,last());
+        assertEquals("skip4",syncBody(last()).get("cursor").getAsString());
+        var result=syncReply(last(),"replace",1,30_000);reply(last(),result);
+        assertTrue(fragment.canInteract(result.tiles.get(0).points.get(0)));assertEquals(0,presenceWrites());
+    }
+    @Test public void renewalInvalidatesGroupAndInFlightMemberBodyWhileStationary() throws Exception{
+        var group=overview(10_000);fragment.onOverviewClick(group);var members=last();
+        ShadowLooper.idleMainLooper(8_200,TimeUnit.MILLISECONDS);var check=last();
+        assertEquals("check",syncBody(check).get("intent").getAsString());reply(check,syncReply(check,"invalidate",0,10_000));
+        assertTrue((Boolean)field(MastodonAPIRequest.class,"canceled").get(members));
+        reply(members,syncReply(members,"replace",1,20_000));assertNull(ReflectionHelpers.getField(overlay(),"memberPage"));
+        var current=last();fragment.onOverviewClick(group);assertSame(current,last());assertEquals("open",syncBody(current).get("intent").getAsString());
+    }
+    @Test public void coarseReadsTimeOutAndDelayedResultsDoNotResurrectTheList() throws Exception{
+        var old=beginSync(true);ShadowLooper.idleMainLooper(31,TimeUnit.SECONDS);
+        assertTrue((Boolean)field(MastodonAPIRequest.class,"canceled").get(old));
+        fragment.refresh();var current=last();assertNotSame(old,current);
+        reply(old,syncReply(old,"replace",4,60_000));assertTrue(Providers.current.rendered.isEmpty());
+        reply(current,syncReply(current,"replace",2,60_000));assertEquals(2,Providers.current.rendered.size());
+        assertTrue(Permissions.requests.size()<=1);assertEquals(0,presenceWrites());
+    }
+    @Test public void manualPatchRetainsPeersAndRefreshNeverRequestsALocation() throws Exception{
+        var first=beginSync(true);var snapshot=syncReply(first,"replace",64,60_000);reply(first,snapshot);
+        var retained=snapshot.tiles.get(0).points.get(1);int permissions=Permissions.requests.size();
+        fragment.refresh();var patch=syncReply(last(),"patch",1,60_000);patch.tiles.get(0).token="newversion";
+        patch.tiles.get(0).points.get(0).account.displayName="changed";reply(last(),patch);
+        assertEquals(64,Providers.current.rendered.size());assertSame(retained,Providers.current.rendered.get(1));
+        assertEquals("changed",Providers.current.rendered.get(0).account.displayName);
+        assertEquals(permissions,Permissions.requests.size());assertEquals(0,presenceWrites());
+    }
+    @Test public void memoryPressureCancelsAPageAndCannotRestoreAStaleDetail() throws Exception{
+        var group=overview(60_000);fragment.onOverviewClick(group);var call=last();
+        fragment.onLowMemory();reply(call,syncReply(call,"replace",5,60_000));
+        assertNull(ReflectionHelpers.getField(overlay(),"memberPage"));assertTrue(Providers.current.rendered.isEmpty());
+        assertEquals(0,presenceWrites());
+    }
+    @Test public void coldFailureAllowsOnlyAnExplicitRetractionWithoutASnapshot() throws Exception{
+        fail(last(),503);assertEquals(MapModels.Access.ERROR,access());assertNull(Providers.current);
+        fragment.stopAppearance();assertEquals("PUT",last().getMethod());assertEquals(Map.of("visibility","hidden"),body(last()));
+        assertTrue(((MapRequest<?>)last()).isSafetyWithdrawal());assertEquals(0,presenceWrites());
+        settings.visibility="hidden";reply(last(),settings);assertEquals(MapModels.Access.CONSENT,access());
+    }
+    @Test public void narrowingOrKeepingVisibilityDoesNotReplaceExistingPosition() throws Exception{
+        grantLocation();accepted();settings.babyVerified=true;settings.visibilityConfirmed=true;settings.active=true;
+        settings.point=new MapModels.Point();settings.point.lat=30;settings.point.lng=110;
+        settings.capabilities=new MapModels.Capabilities();settings.capabilities.mapSync=1;settings.capabilities.canChooseVisibility=true;
+        reply(last(),settings);ShadowLooper.idleMainLooper();assertEquals(0,presenceWrites());
+        fragment.visibility("friends");var change=last();settings.visibility="friends";settings.settingsVersion++;
+        reply(change,settings);ShadowLooper.idleMainLooper();assertEquals(0,presenceWrites());
+        fragment.visibility("friends");settings.settingsVersion++;reply(last(),settings);ShadowLooper.idleMainLooper();assertEquals(0,presenceWrites());
+    }
+    @Test public void identityChangeDuringPinRequiresAuthoritativeSettingsNotLegacyViewport() throws Exception{
+        var call=beginSync(true);reply(call,syncReply(call,"replace",3,60_000));
+        settings.visibility="public";settings.canChooseLocation=true;fragment.beginPin();
+        sessions.get(accountId).invalidateMapVisibility();assertEquals("/api/v1/map/settings",last().getURL().getPath());
+        fragment.onCameraIdle(LOCAL);ShadowLooper.idleMainLooper(500,TimeUnit.MILLISECONDS);
+        assertEquals("/api/v1/map/settings",last().getURL().getPath());assertTrue(Providers.current.rendered.isEmpty());
+        assertFalse(ApiExecution.requests.stream().anyMatch(c->c.getURL().getPath().endsWith("/presence")));
     }
     @Test public void twentyCoveredCameraMovesAndFiveTabsIssueNoAdditionalRequests() throws Exception{
         MastodonAPIRequest<?> call=beginSync();reply(call,syncReply(call,"replace",137,60_000));

@@ -45,6 +45,33 @@ public class MapClustersTest{
 		assertTrue(overlap.members().containsAll(List.of(a.point(),b.point())));
 		assertTrue(groups.stream().anyMatch(g->g.single() && g.members().get(0)==far.point()));
 	}
+	@Test public void weightedSubcellsAndPeopleShareOneBudgetAndHaveDistinctCollisionFreeAnchors(){
+		List<Placed> points=new ArrayList<>(); List<MapProjection.PlacedGroup> areas=new ArrayList<>();
+		for(int i=0;i<256;i++){
+			int x=i%16*96+47,y=i/16*96+24;
+			points.add(entry(i,x+1,y));
+			MapModels.Group group=new MapModels.Group(); group.key="12/"+(5000+i)+"/2500"; group.count=Integer.MAX_VALUE;
+			group.lat=20+y/100000d; group.lng=115+x/100000d;
+			areas.add(new MapProjection.PlacedGroup(group,new Pixel(x,y),i==0));
+		}
+		for(int budget:new int[]{MapClusters.NORMAL_TARGET,MapClusters.LOW_MEMORY_TARGET}){
+			var groups=MapClusters.group(points,areas,48,budget); assertTrue(groups.size()<=budget);
+			Set<MapModels.Group> seen=new HashSet<>(); Set<MapModels.Point> members=new HashSet<>();
+			long people=0; int clipped=0;
+			for(var group:groups){
+				assertFalse(group.single()); people+=group.people(); if(group.approximate()) clipped++;
+				for(var area:group.overview()) assertTrue(seen.add(area));
+				for(var member:group.members()) assertTrue(members.add(member));
+				if(!group.overview().isEmpty()){
+					assertEquals(group.latitude(),group.overview().get(0).lat,0);
+					assertEquals(group.longitude(),group.overview().get(0).lng,0);
+				}
+				for(var other:groups) if(group!=other) assertTrue(Math.hypot(group.latitude()-other.latitude(),group.longitude()-other.longitude())*100000>=47.999);
+			}
+			assertEquals(256,seen.size()); assertEquals(256,members.size()); assertEquals(1,clipped);
+			assertEquals(256L*(Integer.MAX_VALUE+1L),people);
+		}
+	}
 	@Test public void identicalProtectedLocationsAlwaysExpandAndNeverJitter(){
 		List<Placed> entries=new ArrayList<>();
 		for(int i=0;i<1000;i++) entries.add(entry(i,10,15));

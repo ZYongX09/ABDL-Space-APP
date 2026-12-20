@@ -62,11 +62,14 @@ abstract class AbstractMapProvider implements MapProvider{
 	private final Map<String,MarkerState> markers=new HashMap<>(),clicks=new HashMap<>();
 	private long nextToken;
 	private List<MapModels.Point> pendingPoints=List.of();
+	private List<MapModels.Group> pendingGroups=List.of();
+	private CameraState pendingCamera;
 	private List<MapProjection.Placed> drawn=List.of();
+	private List<MapProjection.PlacedGroup> drawnGroups=List.of();
 	private MapProjection.Visible projected;
 	private MapProjection.Envelope envelope;
 	private int envelopeWidth,envelopeHeight;
-	private boolean pointsComplete;
+	private boolean pointsComplete,overviewLayout;
 	private final Runnable loadTimeout=()->{ if(resumed && !ready) fail("map_load_timeout"); };
 	private final MapSnapshotGate snapshotGate=new MapSnapshotGate();
 	protected int contentTopInset,contentBottomInset;
@@ -134,7 +137,8 @@ abstract class AbstractMapProvider implements MapProvider{
 			if(destroyed || failed || ready) return;
 			ready=true; main.removeCallbacks(loadTimeout); applyContentInsets(); applyFuzzArea();
 			if(requestedCamera!=null) setCamera(requestedCamera);
-			if(!pendingPoints.isEmpty()) render(pendingPoints);
+			if(!pendingGroups.isEmpty()) renderOverview(pendingPoints,pendingGroups,pendingCamera);
+			else if(!pendingPoints.isEmpty()) renderSafe(pendingPoints);
 			if(listener!=null) listener.onMapReady();
 		});
 	}
@@ -154,7 +158,10 @@ abstract class AbstractMapProvider implements MapProvider{
 		MarkerState state=clicks.get(token);
 		if(state==null || state.group==null) return;
 		MapClusters.Group group=state.group;
-		if(group.single()) listener.onMarkerClick(group.members().get(0));
+		// The reader knows which server level can still be refined. SDK zoom is not that level.
+		if(group.overview().size()>1) listener.onOverviewClusterClick(group.overview());
+		else if(!group.overview().isEmpty()) listener.onOverviewClick(group.overview().get(0));
+		else if(group.single()) listener.onMarkerClick(group.members().get(0));
 		else{
 			CameraState camera=getCamera();
 			listener.onClusterClick(group.members(),camera==null || group.expandList(camera.zoom(),maxZoom()));
@@ -221,15 +228,39 @@ abstract class AbstractMapProvider implements MapProvider{
 		return true;
 	}
 	@Override public void render(List<MapModels.Point> newPoints){
-		if(destroyed || failed) return;
+		renderFrame(newPoints,List.of(),envelope!=null ? envelope.camera() : requestedCamera);
+	}
+	@Override public Overview renderOverview(List<MapModels.Point> visible,List<MapModels.Group> groups,CameraState camera){
+		if(groups==null || groups.isEmpty()){
+			renderSafe(visible);
+			return new Overview(isReady() ? drawn.size() : 0,true);
+		}
+		return renderFrame(visible,groups,camera);
+	}
+	private Overview renderFrame(List<MapModels.Point> newPoints,List<MapModels.Group> groups,CameraState camera){
+		if(destroyed || failed) return new Overview(0,false);
 		if(newPoints==null) newPoints=List.of();
-		if(!ready){ pendingPoints=new ArrayList<>(newPoints); return; }
-		pendingPoints=List.of();
+		if(!ready){
+			pendingPoints=new ArrayList<>(newPoints); pendingGroups=new ArrayList<>(groups); pendingCamera=camera;
+			return new Overview(0,false);
+		}
+		pendingPoints=List.of(); pendingGroups=List.of(); pendingCamera=null;
 		// Fragment normally renders immediately after filtering. Reuse those exact pixels,
 		// including when it copied the list; no second round of JNI per visible person.
-		if(!sameProjection(newPoints)) visiblePoints(newPoints,envelope!=null ? envelope.camera() : requestedCamera);
+		if(!sameProjection(newPoints)) visiblePoints(newPoints,camera);
 		drawn=projected.placed(); projected=null;
+		var result=MapProjection.groups(groups.isEmpty() ? null : currentViewport(),drawn.size(),groups,envelope);
+		pointsComplete&=result.complete();
+		boolean overview=!result.placed().isEmpty() || !result.overview().exact();
+		if(!drawnGroups.equals(result.placed())) snapshotGate.reset();
+		drawnGroups=result.placed();
 		try{
+			if(overviewLayout!=overview){
+				overviewLayout=overview;
+				// A late vendor tap or photo must not act on an identically keyed new layout.
+				clearMarkers(); selectedPointId=null;
+				if(trackedFuzz!=null) showFuzzArea(null);
+			}
 			if(selectedPointId!=null && find(drawn,selectedPointId)==null) selectPoint(null);
 			if(trackedFuzz!=null){
 				MapModels.Point current=find(drawn,trackedFuzz.id);
@@ -240,14 +271,15 @@ abstract class AbstractMapProvider implements MapProvider{
 				else fuzzPoint=current;
 			}
 			drawGroups();
-		}catch(RuntimeException error){ conceal(); }
+		}catch(RuntimeException error){ pointsComplete=false; conceal(); }
+		return result.overview();
 	}
 	private static MapModels.Point find(List<MapProjection.Placed> entries,String id){
 		for(MapProjection.Placed entry:entries) if(entry.point().id.equals(id)) return entry.point();
 		return null;
 	}
 	private void drawGroups(){
-		List<MapClusters.Group> groups=MapClusters.group(drawn,avatars.diameter(),
+		List<MapClusters.Group> groups=MapClusters.group(drawn,drawnGroups,avatars.diameter(),
 				lowMemory ? MapClusters.LOW_MEMORY_TARGET : MapClusters.NORMAL_TARGET);
 		Set<String> retained=new HashSet<>();
 		for(MapClusters.Group group:groups) retained.add(group.key());
@@ -258,10 +290,11 @@ abstract class AbstractMapProvider implements MapProvider{
 	private void bind(MapClusters.Group group){
 		String key=group.key(); MarkerState state=markers.get(key);
 		MapAvatarRenderer.Key avatar=group.single() ? MapAvatarRenderer.key(group.members().get(0)) : null;
-		boolean changed=state==null || !Objects.equals(avatar,state.avatar) || group.members().size()!=state.group.members().size();
+		boolean changed=state==null || !Objects.equals(avatar,state.avatar) || group.people()!=state.group.people()
+				|| group.approximate()!=state.group.approximate();
 		if(changed){
-			avatars.cancel(key);
-			Bitmap icon=avatar==null ? avatars.cluster(group.members().size()) : avatars.draw(null,avatar.initial());
+			snapshotGate.reset(); avatars.cancel(key);
+			Bitmap icon=avatar==null ? avatars.cluster(group.people(),!group.overview().isEmpty(),group.approximate()) : avatars.draw(null,avatar.initial());
 			if(state==null){
 				String token=Long.toString(++nextToken);
 				try{ state=new MarkerState(token,addMarker(token,group.latitude(),group.longitude(),icon),icon); }
@@ -270,8 +303,9 @@ abstract class AbstractMapProvider implements MapProvider{
 			}else state.replace(icon);
 			state.avatar=avatar; state.failures=0; state.retryAt=0;
 		}
-		if(state.group!=null && (state.group.latitude()!=group.latitude() || state.group.longitude()!=group.longitude()))
-			state.handle.position(group.latitude(),group.longitude());
+		if(state.group!=null && (state.group.latitude()!=group.latitude() || state.group.longitude()!=group.longitude())){
+			snapshotGate.reset(); state.handle.position(group.latitude(),group.longitude());
+		}
 		state.group=group;
 		state.select(group.single() && group.members().get(0).id.equals(selectedPointId));
 		if(avatar!=null && avatar.url()!=null && !lowMemory && (changed || state.retryAt!=0 && state.retryAt<=SystemClock.uptimeMillis()))
@@ -290,16 +324,21 @@ abstract class AbstractMapProvider implements MapProvider{
 	}
 	private static void recycle(Bitmap bitmap){ if(bitmap!=null && !bitmap.isRecycled()) bitmap.recycle(); }
 	private void removeMarker(String key){
+		snapshotGate.reset();
 		MarkerState state=markers.remove(key); clicks.remove(state.token); avatars.cancel(key);
 		try{ state.handle.remove(); }catch(RuntimeException error){ conceal(); }
 		finally{ recycle(state.bitmap); }
 	}
-	@Override public void clear(){
-		snapshotGate.reset(); invalidateProjection();
-		selectedPointId=null; trackedFuzz=null; fuzzPoint=null; pendingPoints=List.of(); drawn=List.of();
-		avatars.clear(); clicks.clear();
-		try{ applyFuzzArea(); }catch(RuntimeException error){ conceal(); }
+	private void clearMarkers(){
+		snapshotGate.reset(); avatars.clear(); clicks.clear();
 		for(String key:new ArrayList<>(markers.keySet())) removeMarker(key);
+	}
+	@Override public void clear(){
+		invalidateProjection(); overviewLayout=false;
+		selectedPointId=null; trackedFuzz=null; fuzzPoint=null;
+		pendingPoints=List.of(); pendingGroups=List.of(); pendingCamera=null; drawn=List.of(); drawnGroups=List.of();
+		clearMarkers();
+		try{ applyFuzzArea(); }catch(RuntimeException error){ conceal(); }
 	}
 	@Override public void onLowMemory(){
 		if(destroyed || failed) return;

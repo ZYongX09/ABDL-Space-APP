@@ -17,6 +17,10 @@ public interface MapProvider{
 		void onMarkerClick(MapModels.Point point);
 		/** Expand a coincident group (or at the zoom limit); otherwise zoom towards the group. */
 		default void onClusterClick(List<MapModels.Point> members,boolean expandList){}
+		/** Zoom to this real subcell, or read its members when it cannot be split. */
+		default void onOverviewClick(MapModels.Group group){}
+		/** The first subcell is the actual marker anchor. */
+		default void onOverviewClusterClick(List<MapModels.Group> groups){ if(!groups.isEmpty()) onOverviewClick(groups.get(0)); }
 		void onProviderError(String code);
 		default void onMapReady(){}
 		default void onLocationSelected(double latitude, double longitude){}
@@ -38,6 +42,16 @@ public interface MapProvider{
 	/** Unique, in-view people; SDK adapters test marker centers against their projection. */
 	default List<MapModels.Point> visiblePoints(List<MapModels.Point> candidates,CameraState camera){
 		return MapProjection.inBounds(candidates,camera);
+	}
+	/** exact concerns group boundaries only; coverage and projection health are separate. */
+	public record Overview(long people,boolean exact,List<MapModels.Group> groups){
+		public Overview{ groups=List.copyOf(groups); }
+		public Overview(long people,boolean exact){ this(people,exact,List.of()); }
+	}
+	/** Points have already passed visiblePoints. A legacy provider can still show the real people. */
+	default Overview renderOverview(List<MapModels.Point> visible,List<MapModels.Group> groups,CameraState camera){
+		renderSafe(visible);
+		return MapProjection.overviewInBounds(visible==null ? 0 : visible.size(),groups,camera);
 	}
 	void render(List<MapModels.Point> points);
 	void clear();

@@ -56,6 +56,9 @@ public final class FriendMapOverlay extends FrameLayout{
 		default void onMapGesture(){}
 		/** Check the live session and read lease at the moment a person is activated. */
 		default boolean canInteract(MapModels.Point point){ return true; }
+		default void onOverviewClick(MapModels.Group group){}
+		default void overviewPage(boolean next){}
+		default void closeOverviewPage(){}
 		void visibility(String value);
 		void confirmVisibility(String value);
 		/** Emergency withdrawal keeps the existing agreement; full stop resets server consent. */
@@ -113,6 +116,13 @@ public final class FriendMapOverlay extends FrameLayout{
 	private final List<MapGlassMaterial> materials=new ArrayList<>();
 	private final Map<String,MapModels.Point> points=new LinkedHashMap<>();
 	private final Set<String> clusterIds=new LinkedHashSet<>();
+	private static final int GROUPS_PER_PAGE=4;
+	private MapProvider.Overview overview;
+	private List<MapModels.Group> overviewCluster=List.of();
+	private int groupStart;
+	/** A members response is a different read lease, never another source of map markers. */
+	private record OverviewPage(Map<String,MapModels.Point> points,long count,boolean previous,boolean next){}
+	private OverviewPage memberPage;
 	private boolean complete,loading,refreshing,retry;
 	private long updatedAtMillis;
 	private final ImageView crosshair;
@@ -233,17 +243,23 @@ public final class FriendMapOverlay extends FrameLayout{
 		verificationGate.setVisibility(GONE); addView(verificationGate,new LayoutParams(-1,-1));
 	}
 	private Runnable backStateListener;
-	public boolean hasBackAction(){ return accessBlocked() || !clusterIds.isEmpty() || sheetState.hasBackAction(); }
+	private boolean inGroup(){ return memberPage!=null || !overviewCluster.isEmpty() || !clusterIds.isEmpty(); }
+	public boolean hasBackAction(){ return accessBlocked() || inGroup() || sheetState.hasBackAction(); }
 	public void setBackStateListener(Runnable listener){ backStateListener=listener; }
 	private void notifyBackState(){ if(backStateListener!=null) backStateListener.run(); }
 	private boolean accessBlocked(){ return disposed || access!=MapModels.Access.READY || sheetState.locked(); }
 	private boolean canShowPeople(){ return !accessBlocked() && MapModels.allowsPersonalData(MapModels.accessFor(settings)); }
-	private MapModels.Point resolve(String id){ return canShowPeople() ? points.get(id) : null; }
+	private MapModels.Point resolve(String id){
+		if(!canShowPeople()) return null;
+		return memberPage!=null ? memberPage.points.get(id) : points.get(id);
+	}
 	private boolean interactive(MapModels.Point point){ return point!=null && resolve(point.id)==point && actions.canInteract(point); }
 	private void locate(){ if(canShowPeople() && !busy) actions.locate(); }
 	private void refresh(){ if(canShowPeople() && !busy && !loading && !refreshing) actions.refresh(); }
+	private CharSequence gateError;
+	private boolean recoveryGate(){ return !disposed && (access==MapModels.Access.ERROR || access==MapModels.Access.VERIFICATION); }
 	private void renderAccessGate(CharSequence error){
-		gateColumn.removeAllViews();
+		gateError=error; gateColumn.removeAllViews();
 		boolean verification=access==MapModels.Access.VERIFICATION;
 		if(verification){
 			ImageView icon=new ImageView(getContext()); icon.setImageResource(R.drawable.ic_badge_verified_pill_icon); icon.setImageTintList(ColorStateList.valueOf(onSurface));
@@ -257,8 +273,16 @@ public final class FriendMapOverlay extends FrameLayout{
 		gateColumn.addView(title,new LinearLayout.LayoutParams(-1,-2));
 		if(verification) SponsorUi.button(gateColumn,getString(R.string.map_ui_go_verification),actions::verification);
 		else if(access==MapModels.Access.ERROR) SponsorUi.button(gateColumn,getString(R.string.map_ui_retry),actions::refresh);
-		if(!busy && (verification || access==MapModels.Access.ERROR) && settings!=null && !"hidden".equals(settings.visibility))
-			SponsorUi.secondary(gateColumn,getString(R.string.map_ui_withdraw_location),actions::stopAppearance);
+		if(recoveryGate()){
+			// Failure to fetch settings must not prevent a signed-in user from withdrawing.
+			if(settings==null || !"hidden".equals(settings.visibility))
+				SponsorUi.secondary(gateColumn,getString(R.string.map_ui_withdraw_location),()->{
+					if(recoveryGate() && !busy && (settings==null || !"hidden".equals(settings.visibility))) actions.stopAppearance();
+				}).setEnabled(!busy);
+			if(MapModels.canStopService(settings)) SponsorUi.secondary(gateColumn,getString(R.string.map_ui_stop_service),()->{
+				if(recoveryGate() && !busy && MapModels.canStopService(settings)) actions.stopService();
+			}).setEnabled(!busy);
+		}
 		updateAccessPresentation();
 	}
 	private void updateAccessPresentation(){
@@ -273,7 +297,8 @@ public final class FriendMapOverlay extends FrameLayout{
 		notifyBackState();
 	}
 	private void updateGateBackdrop(){
-		boolean blur=access==MapModels.Access.VERIFICATION && Build.VERSION.SDK_INT>=31 && isHardwareAccelerated()
+		boolean blur=access==MapModels.Access.VERIFICATION && settings!=null && MapModels.consentAccepted(settings.consent)
+				&& Build.VERSION.SDK_INT>=31 && isHardwareAccelerated()
 					&& (hasSnapshot || sampleSource!=null && mapHost.getChildCount()>0);
 		boolean showNeutralBasemap=access==MapModels.Access.VISIBILITY && sampleSource!=null && mapHost.getChildCount()>0;
 		if(Build.VERSION.SDK_INT>=31) mapHost.setRenderEffect(blur?RenderEffect.createBlurEffect(V.dp(30),V.dp(30),Shader.TileMode.CLAMP):null);
@@ -285,7 +310,7 @@ public final class FriendMapOverlay extends FrameLayout{
 	public void showLoadingGate(){ access=MapModels.Access.LOADING; revokeIfNeeded(); renderAccessGate(null); }
 	public void showErrorGate(CharSequence error){ access=MapModels.Access.ERROR; revokeIfNeeded(); renderAccessGate(error); }
 	private void revokeIfNeeded(){
-		if(!points.isEmpty() || selectedId!=null || complete || loading || refreshing || retry || updatedAtMillis!=0) clearPeople();
+		if(!points.isEmpty() || selectedId!=null || overview!=null || memberPage!=null || complete || loading || refreshing || retry || updatedAtMillis!=0) clearPeople();
 	}
 	public void hideAccessGate(){
 		if(settings==null){ showLoadingGate(); return; }
@@ -322,11 +347,13 @@ public final class FriendMapOverlay extends FrameLayout{
 		sheetState.setVisibilityRequired(!required && settings.babyVerified && !settings.visibilityConfirmed);
 		if(required&&!wasRequired){ consentRead=false; scroll.scrollTo(0,0); }
 		rebuild(false);
+		if(recoveryGate()) renderAccessGate(gateError);
 	}
 	public void setBusy(boolean busy){
 		if(this.busy==busy) return;
 		this.busy=busy;
-		if(sheetState.page()==MapSheetState.Page.NEARBY) updateNearbyState(); else rebuild(false);
+		if(recoveryGate()) renderAccessGate(gateError);
+		else if(sheetState.page()==MapSheetState.Page.NEARBY) updateNearbyState(); else rebuild(false);
 	}
 	public void setProvider(String id){ providerId=id; if(sheetState.page()==MapSheetState.Page.PROVIDER || sheetState.page()==MapSheetState.Page.SETTINGS) rebuild(false); }
 	public void setMessage(CharSequence value,boolean unavailable){
@@ -350,8 +377,12 @@ public final class FriendMapOverlay extends FrameLayout{
 		for(MapModels.Point point:unique) points.put(point.id,point);
 		clusterIds.retainAll(points.keySet());
 		// A person outside the opened group can still appear in a cached SDK or live texture frame.
+		if(memberPage!=null || !overviewCluster.isEmpty()){
+			if(replaced) invalidateFrames();
+			return;
+		}
 		boolean rowsChanged=people.submit(points.values(),clusterIds);
-		if(oldCount!=0 && (replaced || rowsChanged)) invalidateFrames();
+		if(replaced || rowsChanged) invalidateFrames();
 		if(sheetState.page()==MapSheetState.Page.PERSON){
 			MapModels.Point current=resolve(selectedId);
 			if(current==null || selectedRow==null || selectedRow.anonymous()!=current.anonymous
@@ -362,6 +393,57 @@ public final class FriendMapOverlay extends FrameLayout{
 			if(grouped && clusterIds.isEmpty()){ people.top(); rebuild(false); }
 			else if(oldCount!=points.size() || oldGroup!=clusterIds.size()) updateNearbyState();
 		}
+	}
+	/** Only the groups whose protected centers passed the provider's canvas test belong here. */
+	public void setOverview(long people,boolean exact,List<MapModels.Group> groups){
+		if(!canShowPeople()) return;
+		if(groups==null) groups=List.of();
+		// An intersecting cell can have its center outside. Empty + approximate is NOT zero.
+		MapProvider.Overview next=groups.isEmpty() && exact ? null : new MapProvider.Overview(people,exact,groups);
+		if(java.util.Objects.equals(overview,next)) return;
+		boolean layoutChanged=(overview==null)!=(next==null);
+		boolean groupsChanged=layoutChanged || !overview.groups().equals(next.groups());
+		overview=next; invalidateFrames();
+		boolean exitCluster=groupsChanged && !overviewCluster.isEmpty();
+		if(groupsChanged){ overviewCluster=List.of(); groupStart=0; }
+		if(memberPage!=null) return; // Its owner explicitly revokes the independent lease.
+		if(layoutChanged || exitCluster){
+			clusterIds.clear(); replaceList();
+		}else if(sheetState.page()==MapSheetState.Page.NEARBY){
+			this.people.clearHeader(); updateNearbyState();
+		}
+	}
+	/** Choose among the actual subcells represented by one weighted SDK marker. */
+	public void showOverviewCluster(List<MapModels.Group> groups){
+		if(!canShowPeople() || overview==null || groups==null || groups.isEmpty()
+				|| !overview.groups().containsAll(groups)) return;
+		closeMembers(); clusterIds.clear(); overviewCluster=List.copyOf(groups); groupStart=0;
+		sheetState.open(MapSheetState.Page.NEARBY); replaceList();
+	}
+	public void showOverviewPage(List<MapModels.Point> page,long count,boolean previous,boolean next){
+		if(!canShowPeople() || page==null) return;
+		Map<String,MapModels.Point> members=new LinkedHashMap<>();
+		for(MapModels.Point point:MapProjection.unique(page)) members.put(point.id,point);
+		memberPage=new OverviewPage(members,count,previous,next); clusterIds.clear();
+		sheetState.open(MapSheetState.Page.NEARBY); replaceList();
+	}
+	/** Reader cancellation, distinct from user Back. Never calls the reader recursively. */
+	public void dismissOverviewPage(){
+		if(memberPage==null) return;
+		memberPage=null; replaceList();
+	}
+	private void closeMembers(){
+		if(memberPage==null) return;
+		dismissOverviewPage(); actions.closeOverviewPage();
+	}
+	private void replaceList(){
+		// Identical IDs can recur between pages. Drop their holders, tickets and accessibility
+		// nodes synchronously rather than letting a stale click resolve against a new lease.
+		peopleGeneration++; selectedId=null; clearDetail(); people.clear(memberPage!=null); avatars.clear();
+		if(sheetState.page()==MapSheetState.Page.PERSON) sheetState.back();
+		people.submit(memberPage!=null ? memberPage.points.values() : overviewCluster.isEmpty() ? points.values() : List.of(),clusterIds);
+		if(sheetState.page()==MapSheetState.Page.NEARBY) rebuild(false);
+		else notifyBackState();
 	}
 	/** Wall-clock value supplied by the reader, never inferred from a redraw or a camera move. */
 	public void setReadState(boolean complete,boolean loading,boolean refreshing,boolean retry,long updatedAtMillis){
@@ -375,6 +457,7 @@ public final class FriendMapOverlay extends FrameLayout{
 	}
 	public void clearPeople(){
 		peopleGeneration++; points.clear(); clusterIds.clear(); selectedId=null;
+		overview=null; overviewCluster=List.of(); memberPage=null; groupStart=0;
 		complete=loading=refreshing=retry=false; updatedAtMillis=0;
 		clearDetail(); people.clear(); avatars.clear();
 		sampleSource=null; sdkSnapshot=null; hasSnapshot=false; glassFrames.clear();
@@ -388,12 +471,14 @@ public final class FriendMapOverlay extends FrameLayout{
 		Set<String> current=new LinkedHashSet<>();
 		for(MapModels.Point member:members) if(interactive(member)) current.add(member.id);
 		if(current.isEmpty()) return;
+		overviewCluster=List.of(); groupStart=0;
 		clusterIds.clear(); clusterIds.addAll(current);
-		people.submit(points.values(),clusterIds); people.top(); open(MapSheetState.Page.NEARBY);
+		people.clearHeader(); people.submit(points.values(),clusterIds); people.top(); open(MapSheetState.Page.NEARBY);
 	}
 	private void closeCluster(){
-		if(clusterIds.isEmpty()) return;
-		clusterIds.clear(); people.submit(points.values(),clusterIds); people.top();
+		if(clusterIds.isEmpty() && overviewCluster.isEmpty()) return;
+		overviewCluster=List.of(); groupStart=0;
+		clusterIds.clear(); people.clearHeader(); people.submit(points.values(),clusterIds); people.top();
 	}
 	public void showPerson(MapModels.Point point){
 		if(!interactive(point)) return;
@@ -412,8 +497,10 @@ public final class FriendMapOverlay extends FrameLayout{
 	public boolean onBackPressed(){
 		if(accessBlocked()) return true;
 		if(sheetState.page()==MapSheetState.Page.PIN){ actions.cancelPin(); return true; }
-		if(sheetState.page()==MapSheetState.Page.NEARBY && !clusterIds.isEmpty()){
-			closeCluster(); rebuild(false); return true;
+		if(sheetState.page()==MapSheetState.Page.NEARBY && inGroup()){
+			if(memberPage!=null) closeMembers();
+			else{ closeCluster(); rebuild(false); }
+			return true;
 		}
 		if(sheetState.back()){ rebuild(true); return true; } return false;
 	}
@@ -530,10 +617,10 @@ public final class FriendMapOverlay extends FrameLayout{
 	/** Entering the map opens HIGH without weakening an outstanding consent lock. */
 	public void enterMapDefaults(){
 		if(accessBlocked()){ pendingEnterDefaults=true; return; }
-		closeCluster(); sheetState.open(MapSheetState.Page.NEARBY); rebuild(true);
+		closeMembers(); closeCluster(); sheetState.open(MapSheetState.Page.NEARBY); rebuild(true);
 	}
 	public void showVerificationGate(){
-		if(settings==null || !MapModels.consentAccepted(settings.consent)){ showConsent(); return; }
+		if(settings!=null && !MapModels.consentAccepted(settings.consent)){ showConsent(); return; }
 		access=MapModels.Access.VERIFICATION; revokeIfNeeded(); renderAccessGate(null);
 	}
 	public void hideVerificationGate(){ hideAccessGate(); }
@@ -590,9 +677,9 @@ public final class FriendMapOverlay extends FrameLayout{
 		visibilityValue.setText(known?visibilityLabel(settings.visibility):"—"); precisionValue.setText(known?precisionLabel(settings.precisionLevel):"—");
 		boolean nearby=sheetState.page()==MapSheetState.Page.NEARBY;
 		if(sheetState.page()!=MapSheetState.Page.PERSON) selectedId=null;
-		backButton.setVisibility(nearby && clusterIds.isEmpty() || sheetState.locked() ? GONE : VISIBLE);
-		refreshButton.setVisibility(nearby?VISIBLE:GONE);
-		centerButton.setVisibility(nearby?VISIBLE:GONE);
+		backButton.setVisibility(nearby && !inGroup() || sheetState.locked() ? GONE : VISIBLE);
+		refreshButton.setVisibility(nearby && memberPage==null ? VISIBLE : GONE);
+		centerButton.setVisibility(nearby && memberPage==null ? VISIBLE : GONE);
 		panelTitle.setText(titleForPage());
 		panelSummary.setText(summaryForPage());
 		panelSummary.setOnClickListener(null); panelSummary.setClickable(false);
@@ -614,12 +701,14 @@ public final class FriendMapOverlay extends FrameLayout{
 		if(sheetState.page()==MapSheetState.Page.CONSENT) scroll.post(()->{ scroll.scrollTo(0,oldScroll); updateConsentRead(); });
 	}
 	private int titleForPage(){ return switch(sheetState.page()){
-		case NEARBY -> clusterIds.isEmpty()?R.string.map_ui_nearby:R.string.map_render_cluster; case PERSON -> R.string.map_ui_person; case SETTINGS -> R.string.map_presence_preferences;
+		case NEARBY -> memberPage!=null || !clusterIds.isEmpty() ? R.string.map_render_cluster
+				: overview!=null ? R.string.map_render_overview : R.string.map_ui_nearby;
+		case PERSON -> R.string.map_ui_person; case SETTINGS -> R.string.map_presence_preferences;
 		case VISIBILITY -> R.string.map_ui_visibility; case PRECISION -> R.string.map_ui_precision; case PROVIDER -> R.string.map_presence_provider;
 		case CONSENT -> R.string.map_presence_privacy_title; case PIN -> R.string.map_presence_pin;
 	}; }
 	private String summaryForPage(){
-		MapModels.Point selected=points.get(selectedId);
+		MapModels.Point selected=resolve(selectedId);
 		return switch(sheetState.page()){
 			case NEARBY -> nearbySummary();
 			case PERSON -> selected!=null&&selected.anonymous?getString(R.string.map_ui_anonymous_summary):getString(R.string.map_ui_person_summary);
@@ -640,20 +729,28 @@ public final class FriendMapOverlay extends FrameLayout{
 	}
 	private String nearbySummary(){
 		if(!canShowPeople()) return getString(R.string.map_ui_loading_summary);
-		if(serviceUnavailable && points.isEmpty()) return getString(R.string.map_ui_service_not_ready);
+		if(memberPage!=null) return memberPage.points.isEmpty() && memberPage.next ? getString(R.string.map_render_members_continue)
+				: getContext().getString(R.string.map_render_members,memberPage.count,memberPage.points.size());
+		if(serviceUnavailable && points.isEmpty() && overview==null) return getString(R.string.map_ui_service_not_ready);
 		String count;
 		if(!clusterIds.isEmpty()) count=getContext().getString(R.string.map_render_group_count,clusterIds.size());
-		else if(complete && (!points.isEmpty() || !retry)) count=getContext().getString(R.string.map_render_in_view,points.size());
+		else if(!overviewCluster.isEmpty()) count=getContext().getString(R.string.map_render_choose_group,overviewCluster.size());
+		else if(overview!=null){
+			if(overview.groups().isEmpty() && overview.people()==0) count=getString(R.string.map_render_uncertain);
+			else if(!overview.exact()) count=getContext().getString(complete ? R.string.map_render_estimate : R.string.map_render_estimate_loaded,overview.people());
+			else count=getContext().getString(complete ? R.string.map_render_in_view : R.string.map_render_loaded,overview.people());
+		}else if(complete && (!points.isEmpty() || !retry)) count=getContext().getString(R.string.map_render_in_view,points.size());
 		else if(!points.isEmpty()) count=getContext().getString(R.string.map_render_loaded,points.size());
 		else if(refreshing || loading || busy) return getString(refreshing ? R.string.map_render_refreshing : R.string.map_render_loading);
 		else count=getString(R.string.map_render_unloaded);
+		boolean hasRows=!points.isEmpty() || overview!=null && !overview.groups().isEmpty();
 		int status=refreshing ? R.string.map_render_refreshing : loading ? R.string.map_render_more
-				: retry ? R.string.map_render_retry : !points.isEmpty() && sheetState.height()==MapSheetState.Height.COLLAPSED ? R.string.map_render_more_people : 0;
+				: retry ? R.string.map_render_retry : hasRows && sheetState.height()==MapSheetState.Height.COLLAPSED ? R.string.map_render_more_people : 0;
 		return status==0 ? count : getContext().getString(R.string.map_render_status,count,getString(status));
 	}
 	private void updateNearbyState(){
 		boolean ready=canShowPeople() && !busy && !loading && !refreshing;
-		boolean canRetry=ready && retry;
+		boolean canRetry=ready && retry && memberPage==null;
 		refreshButton.setEnabled(ready); centerButton.setEnabled(canShowPeople() && !busy);
 		refreshButton.setContentDescription(getString(refreshing ? R.string.map_render_refreshing : retry ? R.string.map_render_load_area : R.string.map_render_refresh));
 		String summary=nearbySummary();
@@ -665,6 +762,16 @@ public final class FriendMapOverlay extends FrameLayout{
 	private void nearby(LinearLayout parent){
 		if(!canShowPeople()) return;
 		messageBlock(parent);
+		if(memberPage!=null){
+			OverviewPage page=memberPage;
+			SponsorUi.textButton(parent,getString(R.string.map_render_close_members),()->{
+				if(memberPage==page && canShowPeople()) closeMembers();
+			});
+			if(page.previous || page.next) pager(parent,page.previous,page.next,next->{
+				if(memberPage==page && (next ? page.next : page.previous)) actions.overviewPage(next);
+			});
+			return;
+		}
 		if(updatedAtMillis>0){
 			Date time=new Date(updatedAtMillis);
 			String stamp=android.text.format.DateFormat.getTimeFormat(getContext()).format(time);
@@ -672,19 +779,58 @@ public final class FriendMapOverlay extends FrameLayout{
 			TextView updated=text(getContext().getString(R.string.map_render_updated,stamp),R.style.m3_body_small,secondary);
 			updated.setPadding(0,0,0,V.dp(6)); parent.addView(updated);
 		}
-		if(!clusterIds.isEmpty()) SponsorUi.textButton(parent,getString(R.string.map_render_show_all),this::onBackPressed);
+		if(inGroup()) SponsorUi.textButton(parent,getString(R.string.map_render_show_all),this::onBackPressed);
 		if((retry || !complete) && !loading && !refreshing && !serviceUnavailable){
-			if(messageText.length()==0 && (retry || !points.isEmpty())) parent.addView(text(getString(complete ? R.string.map_render_refresh_failed : R.string.map_render_partial),R.style.m3_body_medium,secondary));
+			if(messageText.length()==0 && (retry || !points.isEmpty() || overview!=null)) parent.addView(text(getString(complete ? R.string.map_render_refresh_failed : R.string.map_render_partial),R.style.m3_body_medium,secondary));
 			Button load=SponsorUi.secondary(parent,getString(complete ? R.string.map_render_retry : R.string.map_render_load_area),this::refresh);
 			load.setEnabled(!busy);
 		}
 		LinearLayout stateRow=new LinearLayout(getContext()); stateRow.setGravity(Gravity.CENTER_VERTICAL); stateRow.setPadding(0,V.dp(6),0,V.dp(12));
 		TextView appearance=text(visibilityLabel(settings.visibility),R.style.m3_label_large,primary); stateRow.addView(appearance,new LinearLayout.LayoutParams(0,-2,1));
 		compactAction(stateRow,getString(R.string.map_ui_manage_appearance),this::showSettings); parent.addView(stateRow);
-		if(points.isEmpty() && complete && !loading && !refreshing && !retry && !serviceUnavailable){
+		if(overview!=null && clusterIds.isEmpty()) overviewHeader(parent);
+		if(overview==null && points.isEmpty() && complete && !loading && !refreshing && !retry && !serviceUnavailable){
 			parent.addView(text(getString(R.string.map_ui_empty_title),R.style.m3_title_medium,onSurface));
 			parent.addView(text(getString(R.string.map_ui_empty_body),R.style.m3_body_medium,secondary));
 			SponsorUi.secondary(parent,getString(R.string.map_render_center),this::locate).setEnabled(!busy);
+		}
+	}
+	private void overviewHeader(LinearLayout parent){
+		if(!overview.exact()) SponsorUi.label(parent,getString(R.string.map_render_edge_hint));
+		List<MapModels.Group> groups=overviewCluster.isEmpty() ? overview.groups() : overviewCluster;
+		if(groups.isEmpty()) return;
+		SponsorUi.label(parent,getString(R.string.map_render_group_hint));
+		int start=groupStart,end=Math.min(start+GROUPS_PER_PAGE,groups.size());
+		if(groups.size()>GROUPS_PER_PAGE){
+			SponsorUi.label(parent,getContext().getString(R.string.map_render_group_range,start+1,end,groups.size()));
+			pager(parent,start>0,end<groups.size(),next->{
+				if(!currentGroups(groups,start)) return;
+				groupStart=next ? end : start-GROUPS_PER_PAGE;
+				people.clearHeader(); people.updateHeader(); people.top();
+			});
+		}
+		for(int i=start;i<end;i++){
+			MapModels.Group group=groups.get(i);
+			int label=group.exact || group.key.startsWith("12/") ? R.string.map_render_view_members : R.string.map_render_zoom_group;
+			SponsorUi.secondary(parent,getContext().getString(label,i+1,group.count),()->{
+				if(!busy && currentGroups(groups,start)) actions.onOverviewClick(group);
+			}).setEnabled(!busy);
+		}
+	}
+	private boolean currentGroups(List<MapModels.Group> groups,int start){
+		return canShowPeople() && overview!=null && memberPage==null && clusterIds.isEmpty() && groupStart==start
+				&& sheetState.page()==MapSheetState.Page.NEARBY && groups==(overviewCluster.isEmpty() ? overview.groups() : overviewCluster);
+	}
+	private void pager(LinearLayout parent,boolean previous,boolean next,java.util.function.Consumer<Boolean> turn){
+		LinearLayout row=new LinearLayout(getContext()); parent.addView(row,new LinearLayout.LayoutParams(-1,-2));
+		for(int i=0;i<2;i++){
+			boolean forward=i==1,allowed=forward ? next : previous;
+			Button button=SponsorUi.inlineAction(row,getString(forward ? R.string.map_render_next : R.string.map_render_previous),()->{
+				if(allowed && canShowPeople() && !busy && sheetState.page()==MapSheetState.Page.NEARBY) turn.accept(forward);
+			});
+			button.setSingleLine(false); button.setEnabled(allowed && !busy); button.setMinHeight(V.dp(48));
+			LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1);
+			if(forward) params.setMarginStart(V.dp(8)); button.setLayoutParams(params);
 		}
 	}
 	private String name(MapModels.Point point){
@@ -765,7 +911,7 @@ public final class FriendMapOverlay extends FrameLayout{
 		int[] hints={R.string.map_ui_everyone_summary,R.string.map_ui_mutual_summary,R.string.map_ui_invisible_summary};
 		for(int i=0;i<values.length;i++){
 			String value=values[i]; boolean allowed=MapModels.canChooseVisibility(settings,value);
-choice(titles[i],allowed?hints[i]:R.string.map_presence_visibility_sponsor_only,
+			choice(titles[i],allowed?hints[i]:R.string.map_presence_visibility_sponsor_only,
 						value.equals(first?pendingVisibility:settings.visibility),!allowed,()->{
 				if(!allowed){ actions.visibilitySponsor(); return; }
 				if(first){ pendingVisibility=value; rebuild(false); }
@@ -773,8 +919,19 @@ choice(titles[i],allowed?hints[i]:R.string.map_presence_visibility_sponsor_only,
 			});
 		}
 		if(first){
+			// Retention is a separate explicit decision, not permission to select a locked value.
+			String saved=settings.visibility;
+			if(MapModels.canConfirmVisibility(settings,saved) && !MapModels.canChooseVisibility(settings,saved)){
+				MapModels.Settings current=settings;
+				SponsorUi.secondary(body,getContext().getString(R.string.map_presence_visibility_keep,visibilityLabel(saved)),()->{
+					if(!busy && !disposed && access==MapModels.Access.VISIBILITY && sheetState.visibilityRequired()
+							&& settings==current && saved.equals(settings.visibility) && MapModels.canConfirmVisibility(settings,saved)
+							&& !MapModels.canChooseVisibility(settings,saved)) actions.confirmVisibility(saved);
+				}).setEnabled(!busy);
+			}
 			Button confirm=SponsorUi.button(body,getString(R.string.map_presence_visibility_continue),()->{
-				if(!busy && pendingVisibility!=null && MapModels.canConfirmVisibility(settings,pendingVisibility)) actions.confirmVisibility(pendingVisibility);
+				if(!busy && !disposed && access==MapModels.Access.VISIBILITY && sheetState.visibilityRequired()
+						&& pendingVisibility!=null && MapModels.canConfirmVisibility(settings,pendingVisibility)) actions.confirmVisibility(pendingVisibility);
 			});
 			confirm.setEnabled(!busy && pendingVisibility!=null && MapModels.canConfirmVisibility(settings,pendingVisibility));
 		}

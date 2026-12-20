@@ -88,6 +88,53 @@ public class MapProjectionTest{
 		all.add(point("invalid",Double.NaN,0)); assertFalse(MapProjection.visible(view,all,envelope).complete());
 	}
 
+	private static MapModels.Group group(String key,double lat,double lng,boolean exact){
+		MapModels.Group group=new MapModels.Group(); group.key=key; group.lat=lat; group.lng=lng;
+		group.count=Integer.MAX_VALUE; group.exact=exact; return group;
+	}
+	@Test public void compatibleProvidersCountOnlyInBoundsWeightsAndMarkPartialCellsEvenWithNoVisibleCenters(){
+		var left=group("5/30/16",2.8125,-8.4375,false);
+		var full=group("5/32/16",2.8125,2.8125,false);
+		var outside=group("5/34/16",2.8125,14.0625,false);
+		var result=FALLBACK.renderOverview(List.of(point("one",0,0)),List.of(left,full,outside),CAMERA);
+		assertEquals(List.of(left,full),result.groups()); assertEquals(4_294_967_295L,result.people()); assertFalse(result.exact());
+		assertThrows(UnsupportedOperationException.class,()->result.groups().clear());
+		assertTrue(FALLBACK.renderOverview(List.of(),List.of(full,outside),CAMERA).exact());
+		var small=new CameraState(-1,-1,1,1,0,0,12,null);
+		var edge=FALLBACK.renderOverview(List.of(),List.of(full),small);
+		assertTrue(edge.groups().isEmpty()); assertEquals(0,edge.people()); assertFalse(edge.exact());
+		var wrap=new CameraState(-1,179,1,-179,0,180,14,null);
+		var same=group("5/0/16",0,-179.5,true);
+		var wrapped=FALLBACK.renderOverview(List.of(),List.of(same,full),wrap);
+		assertTrue(wrapped.exact()); assertEquals(List.of(same),wrapped.groups());
+	}
+	@Test public void overviewUsesCanvasInsteadOfEnvelopeForExactLocationsAndAllCornersOfCoarseCells(){
+		Viewport view=new Viewport(100,100,(lat,lng)->new Pixel((int)Math.round(50+(lat+lng)*5),(int)Math.round(50+(lng-lat)*5)),
+				(x,y)->new Coordinate((x-y)*.1,(x+y-100)*.1));
+		var envelope=MapProjection.envelope(view,CAMERA);
+		var same=group("5/32/16",4,4,true); var outside=group("5/33/17",8,8,true);
+		var clipped=group("5/32/16",2.8125,2.8125,false); // Northeast corner outside the rotated screen.
+		var inner=group("6/64/32",1.40625,1.40625,false);
+		var exact=MapProjection.groups(view,3,List.of(same,outside,inner),envelope);
+		assertTrue(exact.complete()); assertTrue(exact.overview().exact()); assertEquals(4_294_967_297L,exact.overview().people());
+		assertEquals(List.of(same,inner),exact.overview().groups()); assertEquals(new Pixel(90,50),exact.placed().get(0).pixel());
+		var partial=MapProjection.groups(view,0,List.of(clipped),envelope);
+		assertTrue(partial.complete()); assertFalse(partial.overview().exact()); assertTrue(partial.placed().get(0).approximate());
+		var unseen=group("5/33/16",2.8125,8.4375,false);
+		var edge=MapProjection.groups(view,0,List.of(unseen),envelope);
+		assertTrue(edge.complete()); assertTrue(edge.placed().isEmpty()); assertFalse(edge.overview().exact());
+	}
+	@Test public void oversizedAndUnprojectableCellsNeverProveAnEmptyScreen(){
+		var huge=group("2/4/2",22.5,22.5,false);
+		Viewport view=new Viewport(100,100,(lat,lng)->new Pixel((int)(lng*10)-10,(int)(lat*10)-10),(x,y)->new Coordinate(1+y*.1,1+x*.1));
+		var result=MapProjection.groups(view,0,List.of(huge),MapProjection.envelope(view,CAMERA));
+		assertTrue(result.complete()); assertFalse(result.overview().exact()); assertTrue(result.placed().isEmpty());
+		Viewport broken=new Viewport(100,100,(lat,lng)->{ if(lng==0) throw new IllegalStateException(); return new Pixel(50,50); },view.ground());
+		var partial=MapProjection.groups(broken,1,List.of(huge,group("2/4/1",0,0,true)),null);
+		assertFalse(partial.complete()); assertFalse(partial.overview().exact());
+		assertEquals(2_147_483_648L,partial.overview().people()); assertEquals(List.of(huge),partial.overview().groups());
+		assertFalse(MapProjection.groups(null,0,List.of(huge),null).complete());
+	}
 	@Test public void unavailableEdgeOrPointLowersConfidenceWithoutDiscardingVerifiedPeople(){
 		int[] calls={0};
 		Viewport view=new Viewport(100,100,(lat,lng)->{

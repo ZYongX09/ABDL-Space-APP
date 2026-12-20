@@ -59,6 +59,8 @@ final class MapPeopleAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
 	private final Consumer<MapModels.Point> focus,profile;
 	private final MapAvatarRenderer images;
 	private final Set<PersonHolder> bound=new HashSet<>();
+	private LinearLayout header;
+	private boolean members;
 	private List<Row> rows=List.of();
 
 	MapPeopleAdapter(RecyclerView list,MapAvatarRenderer images,Consumer<LinearLayout> renderHeader,
@@ -84,15 +86,19 @@ final class MapPeopleAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
 		if(holder instanceof PersonHolder person){
 			bound.add(person); person.bind(rows.get(position-1));
 		}else{
-			LinearLayout header=(LinearLayout)holder.itemView;
+			header=(LinearLayout)holder.itemView;
 			header.removeAllViews(); renderHeader.accept(header);
 		}
 	}
 	@Override public void onViewRecycled(RecyclerView.ViewHolder holder){
 		if(holder instanceof PersonHolder person){ bound.remove(person); person.release(); }
-		else ((LinearLayout)holder.itemView).removeAllViews();
+		else{
+			((LinearLayout)holder.itemView).removeAllViews();
+			if(header==holder.itemView) header=null;
+		}
 	}
 
+	void clearHeader(){ if(header!=null) header.removeAllViews(); }
 	void updateHeader(){ notifyItemChanged(0); }
 	void top(){ manager.scrollToPositionWithOffset(0,0); }
 	void releaseImages(){
@@ -102,8 +108,10 @@ final class MapPeopleAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
 	void restoreImages(){
 		for(PersonHolder holder:bound) if(holder.row!=null && !holder.hasImage) holder.bind(holder.row);
 	}
-	void clear(){
-		list.stopScroll();
+	void clear(){ clear(false); }
+	void clear(boolean members){
+		this.members=members;
+		list.stopScroll(); clearHeader(); header=null;
 		for(PersonHolder holder:bound) holder.release();
 		bound.clear(); rows=List.of();
 		// Discard attached, cached and pooled holders now, not after another animation frame.
@@ -221,7 +229,8 @@ final class MapPeopleAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
 			row=value;
 			String name=value.name==null || value.name.isBlank() ? context.getString(R.string.map_ui_anonymous_person) : value.name;
 			title.setText(name); hint.setText(value.anonymous ? context.getString(R.string.map_ui_anonymous_summary) : precisionLabel.apply(value.precision));
-			itemView.setContentDescription(context.getString(R.string.map_render_focus,name)+". "+hint.getText());
+			itemView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+			itemView.setContentDescription(context.getString(members ? R.string.map_render_details : R.string.map_render_focus,name)+". "+hint.getText());
 			boolean identified=!value.anonymous && value.account!=null && !value.account.isBlank();
 			profileButton.setVisibility(identified ? View.VISIBLE : View.GONE);
 			profileButton.setContentDescription(identified ? context.getString(R.string.map_render_profile,name) : null);
@@ -229,6 +238,7 @@ final class MapPeopleAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
 		void dropImage(){ images.unbind(avatar); hasImage=false; }
 		void release(){
 			row=null; dropImage(); title.setText(null); hint.setText(null);
+			itemView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
 			itemView.setContentDescription(null); profileButton.setContentDescription(null); profileButton.setVisibility(View.GONE);
 		}
 	}

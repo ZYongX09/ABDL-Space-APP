@@ -229,10 +229,15 @@ public class FriendMapOverlayTest{
 			restrictedCard.performClick();
 			((View)findText(field(overlay,"body"),context.getString(R.string.map_ui_invisible)).getParent()).performClick();
 			assertEquals(previous+2,actions.visibilityNotices); assertNull(actions.changed); assertNull(actions.confirmed);
-				assertNotNull(findText(overlay,"此选项仅赞助者可选"));
-				assertNull(findText(field(overlay,"body"),context.getString(R.string.map_presence_visibility_keep,context.getString("hidden".equals(existing)?R.string.map_ui_invisible:R.string.map_ui_mutual))));
-				assertNull(findText(field(overlay,"body"),context.getString(R.string.map_ui_stop_appearance)));
-				overlay.dispose();
+			assertNotNull(findText(overlay,"此选项仅赞助者可选"));
+			String label=context.getString(R.string.map_presence_visibility_keep,context.getString("hidden".equals(existing)?R.string.map_ui_invisible:R.string.map_ui_mutual));
+			View keep=findText(field(overlay,"body"),label); assertNotNull(keep);
+			assertFalse(hasSelectedLabel(field(overlay,"body"))); assertTrue(keep.performClick()); assertEquals(existing,actions.confirmed);
+			assertNull(actions.changed); assertNull(findText(field(overlay,"body"),context.getString(R.string.map_ui_stop_appearance)));
+			actions.confirmed=null; overlay.setBusy(true); keep.performClick(); assertNull(actions.confirmed);
+			overlay.setBusy(false); first.visibility="public"; overlay.updateSettings(first);
+			assertNull(findText(field(overlay,"body"),label)); keep.performClick(); assertNull(actions.confirmed);
+			overlay.dispose();
 		}
 	}
 	@Test public void sponsorCanExplicitlyChooseHiddenAndRefreshClearsUnsubmittedDecision(){
@@ -276,6 +281,23 @@ public class FriendMapOverlayTest{
 		ready.visibility="hidden"; overlay.updateSettings(ready); overlay.showErrorGate("地图不可用");
 		assertNull(findText(field(overlay,"gateColumn"),context.getString(R.string.map_ui_withdraw_location)));
 		overlay.dispose();
+	}
+	@Test public void recoveryGateAllowsWithdrawalWithoutSettingsAndFullStopOnlyWithCapability(){
+		FriendMapOverlay overlay=new FriendMapOverlay(context,actions); layout(overlay,360,800);
+		View gate=field(overlay,"gateColumn"); String withdraw=context.getString(R.string.map_ui_withdraw_location),stop=context.getString(R.string.map_ui_stop_service);
+		overlay.showLoadingGate(); assertNull(findText(gate,withdraw)); assertNull(findText(gate,stop));
+		overlay.showErrorGate("Timeout"); assertNull(findText(gate,stop));
+		View old=findText(gate,withdraw); assertNotNull(old); old.performClick(); assertEquals(1,actions.stops);
+		overlay.showVerificationGate(); findText(gate,withdraw).performClick(); assertEquals(2,actions.stops);
+		assertNull(findText(gate,stop)); assertEquals(View.VISIBLE,((View)field(overlay,"gateBlanket")).getVisibility());
+		MapModels.Settings value=settings(true); value.babyVerified=false;
+		value.capabilities=new MapModels.Capabilities(); value.capabilities.canStopService=true;
+		overlay.updateSettings(value); overlay.showVerificationGate(); assertNull(findText(gate,withdraw));
+		findText(gate,stop).performClick(); assertEquals(1,actions.serviceStops);
+		overlay.showErrorGate("Timeout"); View full=findText(gate,stop); full.performClick(); assertEquals(2,actions.serviceStops);
+		overlay.setBusy(true); full.performClick(); assertEquals(2,actions.serviceStops);
+		overlay.setBusy(false); overlay.showLoadingGate(); old.performClick(); full.performClick();
+		assertEquals(2,actions.serviceStops); assertEquals(2,actions.stops); assertNull(findText(gate,stop)); overlay.dispose();
 	}
 	@Test public void appearanceHasNoTogglesPreservesAnonymousAndStopsEvenWhenAlreadyHidden(){
 		for(String visibility:new String[]{"public","friends","hidden"}){
@@ -429,6 +451,68 @@ public class FriendMapOverlayTest{
 		overlay.showVerificationGate(); overlay.setPoints(List.of(point)); overlay.hideAccessGate();
 		assertEquals(1,list.getAdapter().getItemCount()); frame.recycle(); overlay.dispose();
 	}
+	private MapModels.Group group(int n){
+		var group=new MapModels.Group(); group.key="12/"+(6100+n)+"/2700"; group.count=100+n; group.exact=true;
+		group.lat=2700.5*180/4096-90; group.lng=(6100.5+n)*180/4096-180; return group;
+	}
+	@Test @Config(sdk=35) public void overviewBoundsItsActionsSupportsEveryGroupAndNeverClaimsAnUncertainZero(){
+		FriendMapOverlay overlay=overlay(true); RecyclerView list=field(overlay,"nearbyList"); TextView summary=field(overlay,"panelSummary");
+		var one=person(1); overlay.setPoints(List.of(one)); overlay.setReadState(true,false,false,false,0);
+		overlay.showPerson(one); ImageView avatar=field(overlay,"detailAvatar");
+		android.graphics.Bitmap frame=android.graphics.Bitmap.createBitmap(8,8,android.graphics.Bitmap.Config.ARGB_8888);
+		overlay.setSampleSource(new View(context)); overlay.setSnapshot(frame);
+		List<MapModels.Group> groups=new ArrayList<>(); long total=1;
+		for(int i=0;i<256;i++){ groups.add(group(i)); total+=groups.get(i).count; }
+		overlay.setOverview(total,true,groups); layout(overlay,360,800);
+		assertNull(field(overlay,"sdkSnapshot")); assertNull(avatar.getDrawable()); assertEquals(MapSheetState.Page.NEARBY,overlay.state().page());
+		assertEquals(context.getString(R.string.map_render_in_view,total),summary.getText().toString());
+		assertNotNull(findText(overlay,context.getString(R.string.map_render_overview))); assertEquals(2,list.getAdapter().getItemCount());
+		List<Button> controls=new ArrayList<>(); collectButtons(list,controls); assertTrue(controls.size()<12);
+		View old=findText(list,context.getString(R.string.map_render_view_members,1,100)); assertNotNull(old);
+		String fifth=context.getString(R.string.map_render_view_members,5,104); assertNull(findText(list,fifth));
+		findText(list,context.getString(R.string.map_render_next)).performClick(); layout(overlay,360,800);
+		old.performClick(); assertNull(actions.opened); findText(list,fifth).performClick(); assertSame(groups.get(4),actions.opened);
+		assertNull(actions.focused); assertNull(actions.profiled);
+		overlay.setOverview(total,false,groups); layout(overlay,360,800);
+		assertEquals(context.getString(R.string.map_render_estimate,total),summary.getText().toString());
+		overlay.setReadState(false,false,false,false,0);
+		assertEquals(context.getString(R.string.map_render_estimate_loaded,total),summary.getText().toString());
+		overlay.setPoints(List.of()); overlay.setOverview(0,false,List.of()); overlay.setReadState(true,false,false,false,0); layout(overlay,360,800);
+		assertEquals(context.getString(R.string.map_render_uncertain),summary.getText().toString());
+		assertNull(findText(overlay,context.getString(R.string.map_ui_empty_title))); assertEquals(1,list.getAdapter().getItemCount());
+		overlay.setOverview(0,true,List.of()); layout(overlay,360,800);
+		assertEquals(context.getString(R.string.map_render_in_view,0),summary.getText().toString());
+		assertNotNull(findText(overlay,context.getString(R.string.map_ui_empty_title))); frame.recycle(); overlay.dispose();
+	}
+	@Test @Config(sdk=35) public void membersHaveIndependentIdentityPagingAndBackAndCannotSurviveRevocation(){
+		FriendMapOverlay overlay=overlay(true); RecyclerView list=field(overlay,"nearbyList");
+		var a=group(1); var b=group(2); var c=group(3); var pin=person(50);
+		overlay.setPoints(List.of(pin)); overlay.setOverview(307,true,List.of(a,b,c)); overlay.setReadState(true,false,false,false,0);
+		overlay.showOverviewCluster(List.of(b,c)); layout(overlay,360,800);
+		assertEquals(1,list.getAdapter().getItemCount()); assertNull(findText(list,context.getString(R.string.map_render_view_members,1,101)));
+		View groupAction=findText(list,context.getString(R.string.map_render_view_members,1,102)); groupAction.performClick(); assertSame(b,actions.opened);
+		var first=person(1); overlay.showOverviewPage(List.of(first,first),102,false,true); layout(overlay,360,800);
+		assertEquals(2,list.getAdapter().getItemCount()); assertNull(findText(overlay,"Example 50"));
+		assertNotNull(findText(overlay,context.getString(R.string.map_render_members,102,1)));
+		View next=findText(list,context.getString(R.string.map_render_next)); next.performClick(); assertEquals(1,actions.pages);
+		View row=list.findViewHolderForAdapterPosition(1).itemView; assertTrue(row.getContentDescription().toString().contains(context.getString(R.string.map_render_details,"Example 1")));
+		row.performClick(); assertSame(first,actions.focused); assertEquals(MapSheetState.Page.PERSON,overlay.state().page());
+		View detail=findText(field(overlay,"body"),context.getString(R.string.map_ui_view_profile)); ImageView oldAvatar=field(overlay,"detailAvatar");
+		var second=person(2); overlay.showOverviewPage(List.of(second),102,true,false); layout(overlay,360,800);
+		assertNull(row.getContentDescription()); assertNull(oldAvatar.getDrawable()); assertNull(findText(overlay,"Example 1"));
+		detail.performClick(); next.performClick(); assertEquals(1,actions.pages); assertNull(actions.profiled);
+		findText(list,context.getString(R.string.map_render_previous)).performClick(); assertEquals(0,actions.pages);
+		overlay.setPoints(List.of(person(51))); layout(overlay,360,800); assertNotNull(findText(list,"Example 2"));
+		findText(list,context.getString(R.string.map_ui_view_profile)).performClick(); assertSame(second,actions.profiled);
+		overlay.showPerson(second); assertTrue(overlay.onBackPressed()); assertEquals(0,actions.closed);
+		assertTrue(overlay.onBackPressed()); assertEquals(1,actions.closed); assertEquals(1,list.getAdapter().getItemCount());
+		assertTrue(overlay.onBackPressed()); assertEquals(2,list.getAdapter().getItemCount());
+		overlay.showOverviewPage(List.of(second),102,true,false); overlay.dismissOverviewPage(); assertEquals(1,actions.closed);
+		overlay.showOverviewPage(List.of(first),102,false,true); overlay.showPerson(first); overlay.showLoadingGate();
+		assertNull(field(overlay,"memberPage")); assertNull(field(overlay,"overview")); assertEquals(1,list.getAdapter().getItemCount());
+		overlay.showOverviewPage(List.of(second),102,true,false); overlay.hideAccessGate(); layout(overlay,360,800);
+		actions.opened=null; groupAction.performClick(); assertNull(actions.opened); assertNull(findText(overlay,"Example 2")); overlay.dispose();
+	}
 	@Test @Config(sdk=35) public void explicitPublishCannotBeConfusedWithCenterRefreshOrCameraCallbacks(){
 		FriendMapOverlay overlay=overlay(true); MapModels.Settings ready=settings(true);
 		ready.visibility="public"; ready.locationMode="device"; overlay.updateSettings(ready);
@@ -480,6 +564,11 @@ public class FriendMapOverlayTest{
 		public void stopService(){ serviceStops++; }
 		int panels,locations,publishes,gestures;
 		MapModels.Point focused,profiled;
+		MapModels.Group opened;
+		int pages,closed;
+		public void onOverviewClick(MapModels.Group group){ opened=group; }
+		public void overviewPage(boolean next){ pages+=next ? 1 : -1; }
+		public void closeOverviewPage(){ closed++; }
 		boolean interactionAllowed=true;
 		public boolean canInteract(MapModels.Point point){ return interactionAllowed; }
 		public void refresh(){ refreshes++; } public void locate(){ locations++; } public void visibility(String value){ changed=value; }

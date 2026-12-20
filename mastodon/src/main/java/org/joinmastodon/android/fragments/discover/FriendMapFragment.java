@@ -92,6 +92,8 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 	private final Handler main=new Handler(Looper.getMainLooper());
 	private final Set<String> attemptedProviders=new HashSet<>();
 	private final List<MapModels.Point> visiblePoints=new ArrayList<>();
+	private List<MapModels.Group> visibleGroups=List.of();
+	private FriendMapMembers members;
 	private String accountID,preferredProvider="auto";
 	private AccountSession session;
 	private FriendMapStore store;
@@ -110,14 +112,22 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		@Override public void display(FriendMapStore.Frame frame,MapProvider.CameraState camera,boolean loading,boolean refreshing,boolean retry){
 			if(!personalDataAllowed() || provider==null || overlay==null) return;
 			List<MapModels.Point> people=provider.visiblePoints(frame.points(),camera);
-			if(!visiblePoints.equals(people)){
-				if(!visiblePoints.isEmpty()){
-					invalidateCameraSnapshot(); overlay.setSnapshot(null); publishBackdrop(backdropSource,null);
-				}
+			boolean changed=!visiblePoints.equals(people);
+			if(changed){
 				visiblePoints.clear(); visiblePoints.addAll(people);
 				overlay.setPoints(visiblePoints);
 			}
-			provider.renderSafe(visiblePoints);
+			MapProvider.Overview overview;
+			if(frame.groups().isEmpty()){
+				provider.renderSafe(visiblePoints);
+				overview=new MapProvider.Overview(visiblePoints.size(),true);
+			}else overview=provider.renderOverview(visiblePoints,frame.groups(),camera);
+			if(changed || !visibleGroups.equals(overview.groups())){
+				invalidateCameraSnapshot(); overlay.setSnapshot(null); publishBackdrop(backdropSource,null);
+			}
+			visibleGroups=overview.groups();
+			if(members!=null && (!visibleGroups.contains(members.group) || refreshing)) closeOverviewPage();
+			overlay.setOverview(overview.people(),overview.exact(),visibleGroups);
 			overlay.setReadState(frame.complete() && provider.isProjectionComplete(),loading,refreshing,retry,frame.updated());
 			publishProviderBackdrop(); scheduleSnapshot();
 		}
@@ -188,8 +198,14 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		if(!sessionValid() || policyBlocked){
 			blockAccess(MapModels.Access.ERROR);
 			overlay.showErrorGate(getString(policyBlocked?R.string.content_access_unavailable:R.string.map_ui_login_required));
-		}else if(active && !picking && settingsRequest==null && presenceRequest==null) loadSettings(false);
-		else if(active && reader!=null){ reader.close(); reader=null; clearPeople(); }
+		}else if(active){
+			if(settingsRequest!=null && ("PUT".equals(settingsRequest.getMethod()) || "POST".equals(settingsRequest.getMethod()))){
+				clearPeople(); return;
+			}
+			// Cancel selection and stale reads/writes as a unit. A null reader must not switch an
+			// already negotiated account to legacy browsing after a relationship change.
+			loadSettings(false);
+		}
 	}
 	private boolean live(int expected){ return !destroyed && active && generation==expected && getActivity()!=null && sessionValid(); }
 	private boolean consentAccepted(){ return settings!=null && MapModels.consentAccepted(settings.consent); }
@@ -240,7 +256,8 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 	}
 	private void clearPeople(){
 		clearSnapshotWork(); publishBackdrop(null,null);
-		self=null; visiblePoints.clear();
+		self=null; visiblePoints.clear(); visibleGroups=List.of();
+		if(members!=null){ members.close(); members=null; }
 		if(provider!=null){ provider.clear(); provider.showFuzzArea(null); }
 		if(overlay!=null){ overlay.clearPeople(); overlay.setSnapshot(null); overlay.setSampleSource(null); }
 	}
@@ -334,6 +351,7 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 	}
 	private void startProvider(String preferred){
 		if(!baseMapAllowed()) return;
+		closeOverviewPage();
 		String chosen=MapProviderRegistry.next(MapProviderRegistry.available(),"auto".equals(preferred)?"baidu":preferred,attemptedProviders);
 		MapProvider.CameraState camera=provider==null?lastCamera:provider.getCamera();
 		if(!personalDataAllowed()){ camera=neutralCamera(); providerState=null; }
@@ -465,13 +483,17 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		if(!MapModels.canConfirmVisibility(settings,value)){ visibilitySponsor(); return; }
 		writeVisibility(value,true);
 	}
+	private boolean canRetract(){
+		return active && !destroyed && sessionValid() && settingsRequest==null
+				&& (personalDataAllowed() || access==MapModels.Access.VERIFICATION || access==MapModels.Access.ERROR);
+	}
 	@Override public void stopAppearance(){
-		if(!active || destroyed || !sessionValid() || settings==null) return;
+		if(!canRetract()) return;
 		// Safety withdrawal bypasses consent/verification/sponsorship gates, like the server.
 		writeVisibility("hidden",false);
 	}
 	@Override public void stopService(){
-		if(!personalDataAllowed() || stopServiceDialog!=null) return;
+		if(!canRetract() || stopServiceDialog!=null || settings==null) return;
 		if(!MapModels.canStopService(settings)){ overlay.setMessage(getString(R.string.map_ui_stop_service_unsupported),false); return; }
 		int expected=generation;
 		stopServiceDialog=new M3AlertDialogBuilder(getActivity())
@@ -484,7 +506,7 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		stopServiceDialog.show();
 	}
 	private void performStopService(){
-		if(!personalDataAllowed() || !MapModels.canStopService(settings)) return;
+		if(!canRetract() || !MapModels.canStopService(settings)) return;
 		long previousVersion=settings.settingsVersion;
 		blockAccess(MapModels.Access.LOADING); overlay.showLoadingGate(); overlay.setBusy(true);
 		if(provider!=null) provider.onPause();
@@ -515,6 +537,8 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		return active && !destroyed && sessionValid() && consentAccepted() && settings.babyVerified && access==MapModels.Access.VISIBILITY;
 	}
 	private void writeVisibility(String value,boolean confirm){
+		boolean firstChoice=confirm && !settings.visibilityConfirmed;
+		boolean enable=confirm && !"hidden".equals(value) && "hidden".equals(settings.visibility);
 		Map<String,Object> changes=new HashMap<>(); changes.put("visibility",value);
 		// Every explicit visibility choice (not just first use) carries the server's intent flag.
 		if(confirm){
@@ -523,9 +547,12 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 				changes.put("location_mode","device");
 		}
 		saveSettings(changes,()->{
-			if(confirm) requestDeviceLocation();
-			else if("hidden".equals(value)){ overlay.setMessage(getString(R.string.map_presence_local_location),false); queryCurrentViewport(); }
-			else requestDeviceLocation();
+			if(firstChoice) store.firstEntry();
+			// Reconfirming or narrowing an existing display is not a request to share a new fix.
+			if(confirm && (firstChoice || enable) && !settings.active && settings.point==null){
+				requestDeviceLocation(enable && MapModels.canPublishDeviceLocation(settings));
+			}
+			queryCurrentViewport();
 		});
 	}
 	@Override public void precision(String value){
@@ -537,7 +564,7 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 	@Override public void useDeviceLocation(){ if(personalDataAllowed()) saveSettings(Map.of("location_mode","device"),this::requestDeviceLocation); }
 	private void saveSettings(Map<String,Object> changes,Runnable done){
 		boolean withdrawing="hidden".equals(changes.get("visibility")) && !changes.containsKey("visibility_confirmed");
-		if(!active || destroyed || !sessionValid() || settings==null || (!withdrawing && !personalDataAllowed()
+		if(!active || destroyed || !sessionValid() || (!withdrawing && settings==null) || (!withdrawing && !personalDataAllowed()
 				&& !(access==MapModels.Access.CONSENT && changes.containsKey("consent_version"))
 				&& !(visibilityGateAllowed() && changes.containsKey("visibility")))) return;
 		Map<String,Object> body=new HashMap<>(changes);
@@ -545,7 +572,18 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		blockAccess(MapModels.Access.LOADING); overlay.showLoadingGate(); overlay.setBusy(true);
 		int expected=generation;
 		settingsRequest=MapRequest.updateSettings(body).setCallback(new Callback<>(){
-			@Override public void onSuccess(MapModels.Settings result){ if(live(expected)){ settingsRequest=null; if(applySettings(result)) done.run(); } }
+			@Override public void onSuccess(MapModels.Settings result){
+				if(!live(expected)) return;
+				settingsRequest=null;
+				if(withdrawing && (result==null || !"hidden".equals(result.visibility) || result.active || result.point!=null)){
+					failAccess(getString(R.string.map_ui_protocol_failed)); return;
+				}
+				if(policyBlocked){
+					settings=result; overlay.updateSettings(result); overlay.setBusy(false);
+					onVisibilityInvalidated(); return;
+				}
+				if(applySettings(result)) done.run();
+			}
 			@Override public void onError(ErrorResponse error){ if(live(expected)){ settingsRequest=null; showError(error); } }
 		}).exec(accountID);
 	}
@@ -553,7 +591,7 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		if(!personalDataAllowed()) return;
 		if(!settings.canChooseLocation){ sponsor(); return; }
 		if("hidden".equals(settings.visibility)){ overlay.setMessage(getString(R.string.map_ui_enable_first),false); return; }
-		picking=true; overlay.showPin();
+		closeOverviewPage(); onMapGesture(); picking=true; overlay.showPin();
 	}
 	@Override public void confirmPin(){
 		if(!personalDataAllowed() || !picking || provider==null || !settings.canChooseLocation) return;
@@ -568,9 +606,51 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		if(!settings.canChooseLocation){ sponsor(); return; }
 		beginPin(); if(picking && provider!=null) moveCamera(new MapProvider.CameraState(lat-.03,lng-.03,lat+.03,lng+.03,lat,lng,13,null));
 	}
-	@Override public boolean canInteract(MapModels.Point point){ return personalDataAllowed() && (reader==null || reader.canInteract()); }
+	@Override public boolean canInteract(MapModels.Point point){
+		return personalDataAllowed() && (reader==null || reader.canInteract()) && (members==null || members.contains(point));
+	}
 	private boolean shown(MapModels.Point point){
-		return point!=null && visiblePoints.contains(point) && (reader==null || reader.canInteract());
+		return point!=null && (members!=null ? members.contains(point) : visiblePoints.contains(point)) && (reader==null || reader.canInteract());
+	}
+	private boolean groupActive(MapModels.Group group){
+		return reader!=null && reader.canInteract() && group!=null && visibleGroups.contains(group) && !picking && !cameraMoving;
+	}
+	@Override public void onOverviewClusterClick(List<MapModels.Group> groups){
+		if(groups==null || groups.isEmpty()) return;
+		for(MapModels.Group group:groups) if(!groupActive(group)) return;
+		closeOverviewPage(); overlay.showOverviewCluster(groups);
+	}
+	@Override public void onOverviewClick(MapModels.Group group){
+		if(!groupActive(group) || provider==null || !provider.isReady()) return;
+		closeOverviewPage();
+		int level=Integer.parseInt(group.key.substring(0,group.key.indexOf('/')));
+		MapProvider.CameraState camera=provider.getCamera();
+		if(!group.exact && level<12 && camera!=null && camera.zoom()<20){
+			moveCamera(new MapProvider.CameraState(group.lat,group.lng,group.lat,group.lng,group.lat,group.lng,Math.min(20,camera.zoom()+2),null));
+			return;
+		}
+		members=new FriendMapMembers(accountID,settings.settingsVersion,group,new FriendMapMembers.Host(){
+			@Override public boolean active(FriendMapMembers source){ return source==members && groupActive(group); }
+			@Override public void show(List<MapModels.Point> people,long count,boolean previous,boolean next){
+				overlay.setMessage("",false);
+				overlay.showOverviewPage(people,count,previous,next);
+			}
+			@Override public void dismiss(ErrorResponse error,boolean stale){
+				closeOverviewPage();
+				if(!personalDataAllowed() || reader==null) return;
+				if(error instanceof MastodonErrorResponse e && (e.httpStatus==401 || e.httpStatus==403)) showError(error);
+				else if(stale) reader.invalidate();
+				else overlay.setMessage(getString(R.string.map_sync_retry),false);
+			}
+		});
+		overlay.setMessage(getString(R.string.map_render_loading),false);
+		members.turn(true);
+	}
+	@Override public void overviewPage(boolean next){ if(members!=null) members.turn(next); }
+	@Override public void closeOverviewPage(){
+		if(members==null) return;
+		members.close(); members=null;
+		if(overlay!=null){ overlay.dismissOverviewPage(); overlay.setMessage("",false); }
 	}
 	@Override public void onClusterClick(List<MapModels.Point> members,boolean expandList){
 		if(!personalDataAllowed() || provider==null || members==null || members.isEmpty() || reader!=null && !reader.canInteract()) return;
@@ -583,7 +663,7 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		moveCamera(new MapProvider.CameraState(lat,lng,lat,lng,lat,lng,Math.min(20,camera.zoom()+2),null));
 	}
 	@Override public void focus(MapModels.Point point){
-		if(!personalDataAllowed() || provider==null || !shown(point)) return;
+		if(!personalDataAllowed() || provider==null || !shown(point) || members!=null) return;
 		moveCamera(new MapProvider.CameraState(point.lat-.03,point.lng-.03,point.lat+.03,point.lng+.03,point.lat,point.lng,13,null));
 		provider.selectPoint(point.id); provider.showFuzzArea(point);
 	}
@@ -637,6 +717,7 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 	}
 	@Override public void onCameraMove(){
 		if(!baseMapAllowed()) return;
+		closeOverviewPage();
 		cameraMoving=true; invalidateCameraSnapshot();
 		if(viewportDebounce!=null) main.removeCallbacks(viewportDebounce);
 		if(reader!=null) reader.moving();
@@ -773,7 +854,7 @@ public class FriendMapFragment extends AppKitFragment implements MapProvider.Lis
 		super.onSaveInstanceState(state); state.putString("map_provider",preferredProvider);
 	}
 	@Override public void onLowMemory(){
-		super.onLowMemory(); clearSnapshotWork(); publishBackdrop(null,null);
+		super.onLowMemory(); closeOverviewPage(); clearSnapshotWork(); publishBackdrop(null,null);
 		if(overlay!=null) overlay.onLowMemory();
 		if(provider!=null) provider.onLowMemory();
 		if(reader!=null) reader.trim(); else if(store!=null && !active) store.clear();

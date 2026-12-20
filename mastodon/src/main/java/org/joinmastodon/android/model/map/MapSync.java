@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
 public final class MapSync{
 	private MapSync(){}
 	public static final int MAX_TILES=16;
-	private static final int MAX_POINTS=256;
+	private static final int MAX_POINTS=256, MAX_GROUPS=16, MAX_PATCH_POINTS=16;
 	private static final Pattern KEY=Pattern.compile("(0|[1-9]|1[0-2])/(0|[1-9][0-9]{0,3})/(0|[1-9][0-9]{0,3})");
 	private static final Pattern OPAQUE=Pattern.compile("[A-Za-z0-9_-]{1,1024}");
 	private static final Pattern ANONYMOUS_ID=Pattern.compile("anon-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
@@ -45,17 +45,33 @@ public final class MapSync{
 			int z=Integer.parseInt(m.group(1)), x=Integer.parseInt(m.group(2)), y=Integer.parseInt(m.group(3));
 			return x<(2<<z) && y<(1<<z) ? new Cell(z,x,y) : null;
 		}
-		boolean contains(MapModels.Point p){
+		double halfSpan(){ return 90.0/(1<<z); }
+		double centerLat(){ return (2*y+1)*halfSpan()-90; }
+		double centerLng(){ return (2*x+1)*halfSpan()-180; }
+		boolean contains(double lat, double lng){
 			// Compare the edges directly: adding 180 before floor can round a tiny negative longitude up to 0.
-			double span=180.0/(1<<z), west=x*span-180, south=y*span-90;
-			return MapModels.validCoordinates(p) && p.lng>=west && (p.lng<west+span || p.lng==180 && x==(2<<z)-1)
-					&& p.lat>=south && (p.lat<south+span || p.lat==90 && y==(1<<z)-1);
+			double half=halfSpan(), cx=centerLng(), cy=centerLat();
+			return lng>=cx-half && (lng<cx+half || lng==180 && x==(2<<z)-1)
+					&& lat>=cy-half && (lat<cy+half || lat==90 && y==(1<<z)-1);
+		}
+		boolean validGroups(List<MapModels.Group> groups){
+			if(groups==null || groups.size()>MAX_GROUPS) return false;
+			int level=Math.min(z+2,12), shift=level-z;
+			Set<String> keys=new HashSet<>();
+			for(MapModels.Group group:groups){
+				if(group==null || group.count<=0 || !keys.add(group.key)) return false;
+				Cell child=parse(group.key);
+				if(child==null || child.z!=level || (child.x>>shift)!=x || (child.y>>shift)!=y
+						|| !child.contains(group.lat,group.lng)) return false;
+				if(!group.exact && (group.lat!=child.centerLat() || group.lng!=child.centerLng())) return false;
+			}
+			return true;
 		}
 	}
 
 	private static boolean opaque(String value){ return value!=null && OPAQUE.matcher(value).matches(); }
 
-	private static boolean validRequest(String intent, long version, List<TileRequest> requested){
+	private static boolean validRequest(String intent, long version, List<TileRequest> requested, boolean enhanced){
 		if(intent==null || !Wire.positiveSafeInteger(version) || requested==null || requested.isEmpty() || requested.size()>MAX_TILES
 				|| "page".equals(intent) && requested.size()!=1) return false;
 		Set<String> keys=new HashSet<>();
@@ -67,6 +83,7 @@ public final class MapSync{
 			zoom=cell.z;
 			boolean allowed=switch(intent){
 				case "open" -> tile.token==null;
+				case "members" -> enhanced && requested.size()==1 && tile.token==null;
 				case "extend" -> tile.token==null || opaque(tile.token);
 				case "check", "refresh", "page" -> opaque(tile.token);
 				default -> false;
@@ -78,7 +95,10 @@ public final class MapSync{
 
 	/** Build the wire object explicitly: never serialize the Java record, or include a null optional member. */
 	public static JsonObject requestBody(String intent, long settingsVersion, List<TileRequest> tiles, String cursor){
-		if(!validRequest(intent,settingsVersion,tiles) || ("page".equals(intent) ? !opaque(cursor) : cursor!=null))
+		return requestBody(intent,settingsVersion,tiles,cursor,false);
+	}
+	public static JsonObject requestBody(String intent, long settingsVersion, List<TileRequest> tiles, String cursor, boolean enhanced){
+		if(!validRequest(intent,settingsVersion,tiles,enhanced) || ("page".equals(intent) ? !opaque(cursor) : cursor!=null))
 			throw new IllegalArgumentException("Invalid map sync request");
 		JsonObject body=new JsonObject();
 		body.addProperty("intent",intent);
@@ -115,41 +135,57 @@ public final class MapSync{
 				Cell cell=Cell.parse(tile.key);
 				if(cell==null || zoom!=-1 && cell.z!=zoom) return false;
 				zoom=cell.z;
-				if(!"replace".equals(tile.state) && (!tile.complete || !tile.points.isEmpty()
-						|| !("unchanged".equals(tile.state) || "invalidate".equals(tile.state)))) return false;
+				if(tile.snapshotToken!=null && (!"replace".equals(tile.state) || !tile.complete || !opaque(tile.snapshotToken)
+						|| tile.snapshotToken.equals(tile.token))) return false;
+				boolean overview="overview".equals(tile.state), patch="patch".equals(tile.state);
+				if(overview ? !cell.validGroups(tile.groups) : tile.groups!=null) return false;
+				if(!"replace".equals(tile.state)){
+					if(!tile.complete) return false;
+					if(patch){
+						if(tile.points.size()>MAX_PATCH_POINTS) return false;
+					}else if(!tile.points.isEmpty() || !(overview || "unchanged".equals(tile.state) || "invalidate".equals(tile.state))) return false;
+				}
 				for(MapModels.Point point:tile.points){
-					if(!cell.contains(point) || !validIdentity(point) || !ids.add(point.id)) return false;
+					if(point==null || patch && point.anonymous || !cell.contains(point.lat,point.lng)
+							|| !validIdentity(point) || !ids.add(point.id)) return false;
 				}
 			}
 			return true;
 		}
 
-		/** Match by key, never by array position. Even a structurally valid reply may be for another request. */
 		public boolean matches(String intent, long settingsVersion, List<TileRequest> requested){
-			if(this.settingsVersion!=settingsVersion || !validRequest(intent,settingsVersion,requested)
+			return matches(intent,settingsVersion,requested,false);
+		}
+
+		/** Match by key, never by array position. Even a structurally valid reply may be for another request. */
+		public boolean matches(String intent, long settingsVersion, List<TileRequest> requested, boolean enhanced){
+			if(this.settingsVersion!=settingsVersion || !validRequest(intent,settingsVersion,requested,enhanced)
 					|| !valid() || tiles.size()!=requested.size()) return false;
 			Map<String,TileRequest> expected=new HashMap<>();
 			for(TileRequest request:requested) expected.put(request.key,request);
 			for(Tile tile:tiles){
 				TileRequest request=expected.remove(tile.key);
-				if(request==null) return false;
-				boolean replace="replace".equals(tile.state);
-				if(request.token==null){
-					if(!replace) return false;
-				}else if("page".equals(intent)){
-					if(!replace || !request.token.equals(tile.token)) return false;
-				}else if(replace){
-					if(!"refresh".equals(intent)) return false;
-				}else if(!request.token.equals(tile.token)) return false;
+				if(request==null || tile.snapshotToken!=null && (!enhanced || !"page".equals(intent))) return false;
+				boolean matches=switch(tile.state){
+					case "replace" -> request.token==null || "refresh".equals(intent)
+							|| "page".equals(intent) && tile.token.equals(request.token);
+					case "unchanged", "invalidate" -> !"page".equals(intent) && tile.token.equals(request.token);
+					case "overview" -> enhanced && (request.token==null && ("open".equals(intent) || "extend".equals(intent))
+							|| "refresh".equals(intent) && !tile.token.equals(request.token));
+					case "patch" -> enhanced && "refresh".equals(intent) && !tile.token.equals(request.token);
+					default -> false;
+				};
+				if(!matches) return false;
 			}
 			return expected.isEmpty();
 		}
 	}
 
 	public static class Tile{
-		public String key, state, token, nextCursor;
+		public String key, state, token, nextCursor, snapshotToken;
 		public boolean complete;
 		public List<MapModels.Point> points;
+		public List<MapModels.Group> groups;
 	}
 
 	private static boolean validIdentity(MapModels.Point point){
@@ -174,10 +210,19 @@ public final class MapSync{
 			for(JsonElement element:Wire.array(root,"tiles")){
 				if(reply.tiles.size()>=MAX_TILES) throw Wire.invalid();
 				JsonObject item=Wire.object(element);
-				Wire.exact(item,"key","state","token","points","complete","next_cursor");
 				Tile tile=new Tile();
-				tile.key=Wire.string(item,"key");
 				tile.state=Wire.string(item,"state");
+				if("overview".equals(tile.state)){
+					Wire.exact(item,"key","state","token","points","complete","next_cursor","groups");
+					JsonArray groups=Wire.array(item,"groups");
+					if(groups.size()>MAX_GROUPS) throw Wire.invalid();
+					tile.groups=new ArrayList<>(groups.size());
+					for(JsonElement group:groups) tile.groups.add(readGroup(Wire.object(group)));
+				}else if(item.has("snapshot_token")){
+					Wire.exact(item,"key","state","token","points","complete","next_cursor","snapshot_token");
+					tile.snapshotToken=Wire.string(item,"snapshot_token");
+				}else Wire.exact(item,"key","state","token","points","complete","next_cursor");
+				tile.key=Wire.string(item,"key");
 				tile.token=Wire.string(item,"token");
 				tile.complete=Wire.bool(item,"complete");
 				tile.nextCursor=Wire.nullableString(item,"next_cursor");
@@ -190,6 +235,22 @@ public final class MapSync{
 			}
 			reply.postprocess();
 			return reply;
+		}
+
+		private static MapModels.Group readGroup(JsonObject item) throws ObjectValidationException{
+			Wire.exact(item,"key","lat","lng","count","exact");
+			MapModels.Group group=new MapModels.Group();
+			group.key=Wire.string(item,"key");
+			Cell child=Cell.parse(group.key);
+			long count=Wire.positive(item,"count");
+			if(child==null || count>Integer.MAX_VALUE) throw Wire.invalid();
+			group.count=(int)count;
+			group.exact=Wire.bool(item,"exact");
+			// Check decimal bounds before conversion: rounding must not turn an offset into the center.
+			double radius=group.exact ? child.halfSpan() : 0;
+			group.lat=Wire.coordinate(item,"lat",child.centerLat()-radius,child.centerLat()+radius);
+			group.lng=Wire.coordinate(item,"lng",child.centerLng()-radius,child.centerLng()+radius);
+			return group;
 		}
 
 		private static MapModels.Point readPoint(JsonObject item) throws ObjectValidationException{

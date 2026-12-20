@@ -81,6 +81,13 @@ public final class MapModels{
 		public Account account;
 	}
 
+	public static class Group{
+		public String key;
+		public double lat, lng;
+		public int count;
+		public boolean exact;
+	}
+
 	public static class Account{
 		public String id, username, displayName, avatar;
 	}
@@ -90,6 +97,7 @@ public final class MapModels{
 		public boolean canChooseVisibility, canChooseCityPrecision, canStopService;
 		/** Zero is the local default for an absent capability, never an accepted wire version. */
 		@SerializedName("map_sync") public int mapSync;
+		@SerializedName("map_features") public int mapFeatures;
 	}
 
 	@JsonAdapter(SettingsAdapter.class)
@@ -105,12 +113,22 @@ public final class MapModels{
 		public Region currentRegion;
 		/** Stop responses explicitly return no remaining map point. */
 		public Point point;
+		// Only the wire adapter can attest to an explicit reset, not Gson's false/null defaults.
+		private transient long verifiedStopVersion;
+		public boolean confirmsServiceStop(){
+			return verifiedStopVersion>0 && settingsVersion==verifiedStopVersion && canStopService(this)
+					&& consent!=null && CONSENT_VERSION.equals(consent.version) && !consent.accepted
+					&& consent.acceptedVersion==null && consent.acceptedAt==null
+					&& "hidden".equals(visibility) && !visibilityConfirmed && !active && point==null;
+		}
 		@Override public void postprocess() throws ObjectValidationException{
 			super.postprocess();
 			if(consent==null || !validVisibility(visibility) || !validPrecision(precisionLevel)
 					|| !validLocationMode(locationMode) || fuzzRadiusM<200 || fuzzRadiusM>20_000)
 				throw new ObjectValidationException("地图设置无效");
-			if(capabilities==null || capabilities.mapSync==0) return;
+			if(capabilities==null) return;
+			if(capabilities.mapFeatures!=0 && (capabilities.mapFeatures!=1 || capabilities.mapSync!=1)) throw Wire.invalid();
+			if(capabilities.mapSync==0) return;
 			if(capabilities.mapSync!=1 || settingsVersion<=0 || !"nationwide".equals(mapScope)
 					|| !CONSENT_VERSION.equals(consent.version) || consent.accepted && !consentAccepted(consent)
 					|| canViewNationwide!=babyVerified || !babyVerified && (canChooseLocation || capabilities.canChooseCityPrecision || capabilities.canChooseVisibility)
@@ -137,29 +155,41 @@ public final class MapModels{
 					JsonObject data=Wire.read(in);
 					try{
 						if(type.getRawType()==Capabilities.class){
-							if(data.has("map_sync") && Wire.positive(data,"map_sync")!=1) throw Wire.invalid();
-						}else if(data.has("capabilities") && !data.get("capabilities").isJsonNull()){
-							JsonObject capabilities=Wire.object(data.get("capabilities"));
-							if(capabilities.has("map_sync")) return (T)negotiated(data,capabilities);
+							syncEnabled(data);
+							return legacy.fromJsonTree(data);
 						}
-						return legacy.fromJsonTree(data);
+						JsonObject caps=data.has("capabilities") && !data.get("capabilities").isJsonNull()
+								? Wire.object(data.get("capabilities")) : null;
+						T result=caps!=null && syncEnabled(caps) ? (T)negotiated(data,caps) : legacy.fromJsonTree(data);
+						if(result instanceof Settings settings && canStopService(settings) && "hidden".equals(settings.visibility))
+							settings.verifiedStopVersion=Wire.stopVersion(data);
+						return result;
 					}catch(RuntimeException malformed){ throw Wire.invalid(); }
 				}
 				@Override public void write(JsonWriter out, T value) throws IOException{
-					if(value instanceof Capabilities c && c.mapSync==0){
+					if(value instanceof Capabilities c && c.mapFeatures==0){
 						JsonObject data=legacy.toJsonTree(value).getAsJsonObject();
-						data.remove("map_sync");
+						if(c.mapSync==0) data.remove("map_sync");
+						data.remove("map_features");
 						gson.getAdapter(JsonElement.class).write(out,data);
 					}else legacy.write(out,value);
 				}
 			};
 		}
 
+		private static boolean syncEnabled(JsonObject caps) throws ObjectValidationException{
+			if(!caps.has("map_sync") && !caps.has("map_features")) return false;
+			if(Wire.positive(caps,"map_sync")!=1 || caps.has("map_features") && Wire.positive(caps,"map_features")!=1)
+				throw Wire.invalid();
+			return true;
+		}
+
 		private static Settings negotiated(JsonObject data, JsonObject caps) throws ObjectValidationException{
-			if(Wire.positive(caps,"map_sync")!=1 || !"wgs84".equals(Wire.string(data,"coordinate_system"))) throw Wire.invalid();
+			if(!"wgs84".equals(Wire.string(data,"coordinate_system"))) throw Wire.invalid();
 			Settings result=new Settings();
 			result.capabilities=new Capabilities();
 			result.capabilities.mapSync=1;
+			result.capabilities.mapFeatures=caps.has("map_features") ? 1 : 0;
 			result.capabilities.canChooseVisibility=Wire.bool(caps,"can_choose_visibility");
 			result.capabilities.canChooseCityPrecision=Wire.bool(caps,"can_choose_city_precision");
 			result.capabilities.canStopService=Wire.bool(caps,"can_stop_service");
@@ -211,6 +241,7 @@ public final class MapModels{
 		}
 	}
 
+	@JsonAdapter(value=PresenceAdapter.class, nullSafe=false)
 	public static class Presence extends BaseModel{
 		public String coordinateSystem;
 		public boolean active;
@@ -220,7 +251,31 @@ public final class MapModels{
 		public Region currentRegion;
 		public boolean canViewNationwide, canChooseLocation;
 		@Override public void postprocess() throws ObjectValidationException{
-			if(active && point==null) throw new ObjectValidationException("地图位置状态无效");
+			if(active!=(point!=null) || active && (!validCoordinates(point) || !validPrecision(point.precisionLevel)))
+				throw new ObjectValidationException("地图位置状态无效");
+		}
+	}
+
+	/** Only an explicit inactive snapshot can authorize a first device publication on a legacy server. */
+	public static final class PresenceAdapter implements TypeAdapterFactory{
+		@Override public <T> TypeAdapter<T> create(Gson gson, TypeToken<T> type){
+			TypeAdapter<T> legacy=gson.getDelegateAdapter(this,type);
+			return new TypeAdapter<>(){
+				@Override public T read(JsonReader in) throws IOException{
+					JsonObject data=Wire.read(in);
+					boolean active=Wire.bool(data,"active");
+					if(!data.has("point") || active==data.get("point").isJsonNull()) throw Wire.invalid();
+					if(active){
+						JsonObject point=Wire.object(data.get("point"));
+						Wire.coordinate(point,"lat",-90,90);
+						Wire.coordinate(point,"lng",-180,180);
+						if(!validPrecision(Wire.string(point,"precision_level"))) throw Wire.invalid();
+					}
+					try{ return legacy.fromJsonTree(data); }
+					catch(RuntimeException malformed){ throw Wire.invalid(); }
+				}
+				@Override public void write(JsonWriter out, T value) throws IOException{ legacy.write(out,value); }
+			};
 		}
 	}
 
@@ -307,8 +362,23 @@ public final class MapModels{
 			if(!value.isString()) throw invalid();
 			return value.getAsString();
 		}
+		private static boolean explicitNull(JsonObject object,String key){
+			return object.has(key) && object.get(key).isJsonNull();
+		}
 		static String nullableString(JsonObject object,String key) throws ObjectValidationException{
-			return object.has(key) && object.get(key).isJsonNull() ? null : string(object,key);
+			return explicitNull(object,key) ? null : string(object,key);
+		}
+		// Legacy settings share this adapter. Missing or coerced reset fields disqualify only a stop acknowledgement.
+		static long stopVersion(JsonObject data){
+			try{
+				JsonObject consent=object(data.get("consent"));
+				if(bool(consent,"accepted") || !CONSENT_VERSION.equals(string(consent,"version"))
+						|| !CONSENT_VERSION.equals(string(consent,"required_version"))
+						|| !explicitNull(consent,"accepted_version") || !explicitNull(consent,"accepted_at")
+						|| !"hidden".equals(string(data,"visibility")) || bool(data,"visibility_confirmed") || bool(data,"active")
+						|| !explicitNull(data,"point") || !bool(object(data.get("capabilities")),"can_stop_service")) return 0;
+				return positive(data,"settings_version");
+			}catch(ObjectValidationException notAReset){ return 0; }
 		}
 		// The server reads a JSON number in JavaScript. A rounded revision must never authorize a different snapshot.
 		static boolean positiveSafeInteger(long value){ return value>0 && value<=9_007_199_254_740_991L; }
@@ -319,19 +389,19 @@ public final class MapModels{
 			if(!positiveSafeInteger(number)) throw invalid();
 			return number;
 		}
-		private static double coordinate(JsonObject object,String key,int limit) throws ObjectValidationException{
+		static double coordinate(JsonObject object,String key,double min,double max) throws ObjectValidationException{
 			JsonPrimitive value=primitive(object,key);
 			if(!value.isNumber()) throw invalid();
 			try{
 				BigDecimal coordinate=value.getAsBigDecimal();
-				if(coordinate.abs().compareTo(BigDecimal.valueOf(limit))>0) throw invalid();
+				if(coordinate.compareTo(BigDecimal.valueOf(min))<0 || coordinate.compareTo(BigDecimal.valueOf(max))>0) throw invalid();
 				return coordinate.doubleValue();
 			}catch(NumberFormatException malformed){ throw invalid(); }
 		}
 		static Point point(JsonObject item) throws ObjectValidationException{
 			Point result=new Point();
-			result.lat=coordinate(item,"lat",90);
-			result.lng=coordinate(item,"lng",180);
+			result.lat=coordinate(item,"lat",-90,90);
+			result.lng=coordinate(item,"lng",-180,180);
 			result.precisionLevel=string(item,"precision_level");
 			result.anonymous=bool(item,"anonymous");
 			return result;

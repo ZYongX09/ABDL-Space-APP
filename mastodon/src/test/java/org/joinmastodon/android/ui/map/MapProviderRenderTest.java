@@ -31,6 +31,9 @@ public class MapProviderRenderTest{
 	private final Clicks clicks=new Clicks();
 	private static final class Clicks implements MapProvider.Listener{
 		int singles,groups; boolean expand; List<MapModels.Point> members; MapModels.Point selected;
+		final List<MapModels.Group> opened=new ArrayList<>();
+		public void onOverviewClick(MapModels.Group group){ opened.add(group); }
+		public void onOverviewClusterClick(List<MapModels.Group> groups){ opened.addAll(groups); }
 		public void onCameraIdle(CameraState camera){}
 		public void onMarkerClick(MapModels.Point point){ singles++; selected=point; }
 		public void onClusterClick(List<MapModels.Point> group,boolean expandList){ groups++; members=group; expand=expandList; }
@@ -106,6 +109,43 @@ public class MapProviderRenderTest{
 		provider.selectPoint(c.id); provider.showFuzzArea(c); show(List.of(a));
 		assertNull(provider.circle); provider.markerClicked(token); assertEquals(3,clicks.groups);
 		provider.destroy();
+	}
+	private MapModels.Group area(int x,int y,int count){
+		var group=new MapModels.Group(); group.key="12/"+x+"/"+y;
+		group.lat=(y+.5)*180/4096-90; group.lng=(x+.5)*180/4096-180; group.count=count; group.exact=true; return group;
+	}
+	@Test public void onePersonGroupNeverBecomesAPersonAndLayoutChangesRevokeClicksSnapshotsAndSelection(){
+		var group=area(4320,2260,1); var person=point(1,group.lat,group.lng);
+		show(List.of(person)); provider.selectPoint(person.id); provider.showFuzzArea(person);
+		String old=provider.live.keySet().iterator().next(); Bitmap photo=provider.live.get(old);
+		long ticket=provider.beginSnapshot();
+		var one=provider.renderOverview(List.of(),List.of(group),CAMERA);
+		assertEquals(1,one.people()); assertEquals(List.of(group),one.groups()); assertTrue(one.exact());
+		assertNull(provider.circle); assertTrue(photo.isRecycled()); assertFalse(provider.finishSnapshot(ticket));
+		provider.markerClicked(old); assertEquals(0,clicks.singles);
+		String key=provider.live.keySet().iterator().next(); provider.markerClicked(key);
+		assertSame(group,clicks.opened.get(0)); assertEquals(0,clicks.singles); assertEquals(0,clicks.groups);
+		var replacement=area(4320,2260,Integer.MAX_VALUE);
+		var mixed=provider.renderOverview(List.of(person),List.of(replacement),CAMERA);
+		assertEquals(2_147_483_648L,mixed.people()); assertEquals(1,provider.live.size()); assertEquals(1,provider.icons);
+		provider.markerClicked(key); assertSame(replacement,clicks.opened.get(1)); assertEquals(0,clicks.singles);
+		show(List.of(person)); provider.markerClicked(key); assertEquals(2,clicks.opened.size());
+		provider.markerClicked(provider.live.keySet().iterator().next()); assertSame(person,clicks.selected);
+		provider.destroy();
+	}
+	@Test public void overviewBudgetSurvivesMemoryPressureAndUnavailableCentersCannotProveZero(){
+		List<MapModels.Group> areas=new ArrayList<>();
+		for(int i=0;i<256;i++) areas.add(area(4200+i%16*40,2200+i/16*40,1000));
+		var overview=provider.renderOverview(List.of(),areas,CAMERA);
+		assertEquals(256000,overview.people()); assertTrue(overview.exact()); assertTrue(provider.isProjectionComplete());
+		assertTrue(provider.peak<=MapClusters.NORMAL_TARGET); assertEquals(256,provider.projections);
+		provider.onLowMemory(); assertTrue(provider.live.size()<=MapClusters.LOW_MEMORY_TARGET);
+		for(String key:provider.live.keySet()) provider.markerClicked(key);
+		assertEquals(256,clicks.opened.size()); assertTrue(clicks.opened.containsAll(areas));
+		assertEquals(0,clicks.groups); assertEquals(0,clicks.singles);
+		var unknown=provider.renderOverview(List.of(),List.of(area(4200,2000,100)),CAMERA);
+		assertTrue(provider.live.isEmpty()); assertFalse(unknown.exact()); assertFalse(provider.isProjectionComplete());
+		provider.onPause(); provider.onLowMemory(); provider.onResume(); assertTrue(provider.live.isEmpty()); provider.destroy();
 	}
 	@Test public void memoryPressureKeepsEveryMemberAndClearInvalidatesSnapshotAndCircle(){
 		List<MapModels.Point> candidates=new ArrayList<>();

@@ -24,45 +24,51 @@ public final class MapRequest<T> extends MastodonAPIRequest<T>{
         if(body!=null) setRequestBody(body);
         setTimeout(20_000);
     }
-    private boolean negotiated, safetyWithdrawal;
+    private boolean strictResponse, safetyWithdrawal;
     private Predicate<T> matchesRequest;
 
     /** Only the three dedicated, non-publishing withdrawal actions may bypass the local content gate. */
     public boolean isSafetyWithdrawal(){ return safetyWithdrawal; }
 
-    private MapRequest<T> negotiate(){
-        negotiated=true;
+    private MapRequest<T> negotiate(boolean enhanced){
+        strictResponse=true;
         addHeader("X-Map-Sync", "1");
+        if(enhanced) addHeader("X-Map-Features", "1");
         return this;
     }
     public static MapRequest<MapModels.Settings> settings(){ return new MapRequest<>(HttpMethod.GET, "/settings", MapModels.Settings.class, null); }
-    public static MapRequest<MapModels.Settings> negotiatedSettings(){ return settings().negotiate(); }
+    public static MapRequest<MapModels.Settings> negotiatedSettings(){ return settings().negotiate(true); }
     public static MapRequest<MapModels.Settings> updateSettings(Map<String,Object> body){
         Map<String,Object> snapshot=new LinkedHashMap<>(body);
-        var request=new MapRequest<>(HttpMethod.PUT, "/settings", MapModels.Settings.class, snapshot).negotiate();
+        var request=new MapRequest<>(HttpMethod.PUT, "/settings", MapModels.Settings.class, snapshot).negotiate(true);
         request.safetyWithdrawal=snapshot.size()==1 && "hidden".equals(snapshot.get("visibility"));
         return request;
     }
     public static MapRequest<MapSync.Reply> sync(String intent, long settingsVersion, List<MapSync.TileRequest> tiles, String cursor){
+        return sync(intent, settingsVersion, tiles, cursor, false);
+    }
+    public static MapRequest<MapSync.Reply> sync(String intent, long settingsVersion, List<MapSync.TileRequest> tiles, String cursor, boolean enhanced){
         // The encoded body and response check must use the same snapshot, even if the caller reuses its list.
         if(tiles==null || tiles.size()>MapSync.MAX_TILES) throw new IllegalArgumentException("Invalid map tiles");
         List<MapSync.TileRequest> requested=new ArrayList<>(tiles);
-        JsonObject body=MapSync.requestBody(intent, settingsVersion, requested, cursor);
-        var request=new MapRequest<>(HttpMethod.POST, "/sync", MapSync.Reply.class, body).negotiate();
-        request.matchesRequest=reply->reply.matches(intent, settingsVersion, requested)
+        JsonObject body=MapSync.requestBody(intent, settingsVersion, requested, cursor, enhanced);
+        var request=new MapRequest<>(HttpMethod.POST, "/sync", MapSync.Reply.class, body).negotiate(enhanced);
+        request.matchesRequest=reply->reply.matches(intent, settingsVersion, requested, enhanced)
                 && (cursor==null || !cursor.equals(reply.tiles.get(0).nextCursor));
         return request;
     }
-    @Override public int responseByteLimit(){ return negotiated ? 128*1024 : super.responseByteLimit(); }
+    @Override public int responseByteLimit(){ return strictResponse ? 128*1024 : super.responseByteLimit(); }
     @Override public void validateAndPostprocessResponse(T result, Response response) throws IOException{
         super.validateAndPostprocessResponse(result, response);
-        if(negotiated && response!=null && (response.code()!=200 || response.cacheResponse()!=null || response.priorResponse()!=null)
+        if(strictResponse && response!=null && (response.code()!=200 || response.cacheResponse()!=null || response.priorResponse()!=null)
                 || matchesRequest!=null && !matchesRequest.test(result))
             throw new ObjectValidationException("地图响应与请求不符");
     }
     public static MapRequest<MapModels.Settings> stopService(){
         var request=new MapRequest<>(HttpMethod.POST, "/service/stop", MapModels.Settings.class, Map.of());
         request.safetyWithdrawal=true;
+        request.strictResponse=true;
+        request.matchesRequest=MapModels.Settings::confirmsServiceStop;
         return request;
     }
     public static MapRequest<MapModels.Presence> mine(){ return new MapRequest<>(HttpMethod.GET, "/presence/me", MapModels.Presence.class, null); }
