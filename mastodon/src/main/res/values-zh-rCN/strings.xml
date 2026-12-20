@@ -464,6 +464,8 @@
 	<string name="blocked_user">已屏蔽 %s</string>
 	<string name="mark_all_notifications_read">全部标记为已读</string>
 	<string name="settings_display">显示</string>
+	<string name="settings_predictive_back">预测性返回动画</string>
+	<string name="settings_predictive_back_summary">滑动返回时预览应用内的上一页。</string>
 	<string name="settings_ios_liquid_navigation">液态玻璃模式</string>
 	<string name="settings_ios_liquid_navigation_summary">在主界面使用悬浮液态玻璃导航栏，支持拖拽展开菜单，毛玻璃效果更沉浸</string>
 	<string name="settings_liquid_glass_style">液态玻璃风格</string>

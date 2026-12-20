@@ -15,7 +15,6 @@ import android.os.Bundle;
 import android.text.SpannableString;
 import android.text.TextUtils;
 import android.text.style.ImageSpan;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -40,6 +39,7 @@ import org.joinmastodon.android.qqgroups.QQGroupRetirements;
 import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.utils.QQGroupAvatarImageDownloader;
 import org.joinmastodon.android.ui.utils.UiUtils;
+import org.joinmastodon.android.ui.views.AvatarFrameLayout;
 import org.joinmastodon.android.ui.views.MaxWidthFrameLayout;
 
 import me.grishka.appkit.Nav;
@@ -157,45 +157,48 @@ public class QQGroupStatusDisplayItem extends StatusDisplayItem{
 			int railFill=blend(color(context, R.attr.colorM3Background), primary, 0.06f);
 			int outline=blend(color(context, R.attr.colorM3OutlineVariant), primary, 0.12f);
 			int ink=color(context, R.attr.colorM3OnSurface), muted=color(context, R.attr.colorM3OnSurfaceVariant);
-			card.setBackground(rounded(bodyFill, 18));
-			GradientDrawable border=rounded(Color.TRANSPARENT, 18);
+			int radius=OutlineProviders.RADIUS_MEDIUM, inset=V.dp(14), avatarSize=V.dp(50), actionSize=V.dp(48);
+			card.setBackground(rounded(bodyFill, radius));
+			GradientDrawable border=rounded(Color.TRANSPARENT, radius);
 			border.setStroke(V.dp(1), outline);
 			card.setForeground(border);
-			card.setOutlineProvider(OutlineProviders.roundedRect(18));
+			card.setOutlineProvider(OutlineProviders.roundedRect(radius));
 			card.setClipToOutline(true);
 
 			LinearLayout brand=new LinearLayout(context);
 			brand.setBackgroundColor(headerFill);
 			brand.setGravity(Gravity.CENTER_VERTICAL);
-			brand.setPaddingRelative(V.dp(22), 0, V.dp(22), 0);
+			brand.setMinimumHeight(V.dp(38));
+			brand.setPaddingRelative(inset, V.dp(6), inset, V.dp(6));
 			ImageView logo=new ImageView(context);
 			logo.setImageResource(R.drawable.qq_group_logo);
 			logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
 			logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-			brand.addView(logo, new LinearLayout.LayoutParams(V.dp(68), V.dp(31)));
-			TextView kicker=text(context, 13, muted, 400);
+			brand.addView(logo, new LinearLayout.LayoutParams(V.dp(52), V.dp(24)));
+			TextView kicker=text(context, 12, muted, 400);
 			kicker.setText(R.string.qq_group_card_kicker);
 			kicker.setGravity(Gravity.END);
-			brand.addView(kicker, new LinearLayout.LayoutParams(0, WRAP, 1));
-			card.addView(brand, new LinearLayout.LayoutParams(MATCH, V.dp(57)));
+			LinearLayout.LayoutParams kickerParams=new LinearLayout.LayoutParams(0, WRAP, 1);
+			kickerParams.setMarginStart(V.dp(8));
+			brand.addView(kicker, kickerParams);
+			card.addView(brand, new LinearLayout.LayoutParams(MATCH, WRAP));
 			divider(outline);
 
 			LinearLayout identitySection=column(context);
-			identitySection.setPaddingRelative(V.dp(22), V.dp(24), V.dp(22), V.dp(26));
+			identitySection.setPaddingRelative(inset, inset, inset, inset);
 			LinearLayout identity=new LinearLayout(context);
-			identity.setGravity(Gravity.TOP);
-			FrameLayout avatarBox=new FrameLayout(context);
-			avatarBox.setBackground(rounded(color(context, R.attr.colorM3SurfaceVariant), 12));
-			avatarBox.setClipToOutline(true);
+			identity.setGravity(Gravity.CENTER_VERTICAL);
+			FrameLayout avatarBox=new AvatarFrameLayout(context);
+			avatarBox.setBackgroundColor(color(context, R.attr.colorM3SurfaceVariant));
 			ImageView placeholder=new ImageView(context);
 			placeholder.setImageResource(R.drawable.ic_group_24px);
 			placeholder.setColorFilter(muted);
-			avatarBox.addView(placeholder, new FrameLayout.LayoutParams(V.dp(34), V.dp(34), Gravity.CENTER));
+			avatarBox.addView(placeholder, new FrameLayout.LayoutParams(V.dp(24), V.dp(24), Gravity.CENTER));
 			ImageView avatar=new ImageView(context);
 			avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
 			avatarBox.addView(avatar, new FrameLayout.LayoutParams(MATCH, MATCH));
-			identity.addView(avatarBox, new LinearLayout.LayoutParams(V.dp(64), V.dp(64)));
-			ImageLoaderRequest request=canAct(item) ? QQGroupAvatarImageDownloader.request(item.accountID, item.group.groupNumber, item.group.avatarUrl, V.dp(64)) : null;
+			identity.addView(avatarBox, new LinearLayout.LayoutParams(avatarSize, avatarSize));
+			ImageLoaderRequest request=canAct(item) ? QQGroupAvatarImageDownloader.request(item.accountID, item.group.groupNumber, item.group.avatarUrl, avatarSize) : null;
 			if(request!=null) ViewImageLoader.load(new ViewImageLoader.Target(){
 				@Override public View getView(){ return avatar; }
 				@Override public void setImageDrawable(Drawable drawable){
@@ -204,61 +207,57 @@ public class QQGroupStatusDisplayItem extends StatusDisplayItem{
 			}, null, request, false);
 
 			LinearLayout identityText=column(context);
-			identityText.setMinimumHeight(V.dp(68));
-			identityText.setGravity(Gravity.CENTER_VERTICAL);
 			LinearLayout.LayoutParams identityParams=new LinearLayout.LayoutParams(0, WRAP, 1);
-			identityParams.setMarginStart(V.dp(14));
+			identityParams.setMarginStart(inset);
 			identity.addView(identityText, identityParams);
-			TextView name=text(context, 28, ink, 600);
+			TextView name=text(context, 20, ink, 600);
 			name.setText(item.group.name);
 			name.setMaxLines(2);
 			name.setEllipsize(TextUtils.TruncateAt.END);
 			Typeface serif=ResourcesCompat.getFont(context, R.font.noto_serif_sc_semibold);
 			if(serif!=null) name.setTypeface(serif);
-			lineHeight(name, 35.3f);
 			identityText.addView(name, new LinearLayout.LayoutParams(MATCH, WRAP));
 			if(item.group.memberCount!=null){
-				TextView members=text(context, 15, muted, 400);
+				TextView members=text(context, 12, muted, 400);
 				members.setText(context.getString(R.string.qq_group_card_members, item.group.memberCount));
-				identityText.addView(members, rowParams(WRAP, WRAP, 7));
+				identityText.addView(members, rowParams(WRAP, WRAP, 4));
 			}
 			identitySection.addView(identity, new LinearLayout.LayoutParams(MATCH, WRAP));
 
 			if(!TextUtils.isEmpty(item.group.description)){
-				TextView description=text(context, 15, muted, 400);
+				TextView description=text(context, 14, muted, 400);
 				description.setText(item.group.description);
 				description.setMaxLines(2);
 				description.setEllipsize(TextUtils.TruncateAt.END);
-				lineHeight(description, 24.75f);
-				identitySection.addView(description, rowParams(MATCH, WRAP, 18));
+				identitySection.addView(description, rowParams(MATCH, WRAP, 12));
 			}
 			card.addView(identitySection, new LinearLayout.LayoutParams(MATCH, WRAP));
 			divider(outline);
 
 			LinearLayout rail=column(context);
 			rail.setBackgroundColor(railFill);
-			rail.setPaddingRelative(V.dp(22), V.dp(20), V.dp(22), V.dp(24));
+			rail.setPaddingRelative(inset, inset, inset, inset);
 			LinearLayout numberRow=new LinearLayout(context);
 			numberRow.setGravity(Gravity.CENTER_VERTICAL);
 			LinearLayout numberText=column(context);
 			LinearLayout.LayoutParams numberParams=new LinearLayout.LayoutParams(0, WRAP, 1);
-			numberParams.setMarginEnd(V.dp(12));
+			numberParams.setMarginEnd(V.dp(8));
 			numberRow.addView(numberText, numberParams);
 			TextView numberLabel=text(context, 12, muted, 400);
 			numberLabel.setText(R.string.qq_group_card_number_label);
 			numberText.addView(numberLabel);
-			TextView number=text(context, 20, ink, 600);
+			TextView number=text(context, 16, ink, 600);
 			number.setText(item.group.groupNumber.replaceAll("(?<=\\d)(?=(\\d{3})+$)", " "));
-			number.setSingleLine(true);
-			number.setAutoSizeTextTypeUniformWithConfiguration(13, 20, 1, TypedValue.COMPLEX_UNIT_SP);
+			number.setTextDirection(View.TEXT_DIRECTION_LTR);
 			number.setFontFeatureSettings("tnum");
-			numberText.addView(number, rowParams(MATCH, V.dp(25), 4));
+			// Wrap the grouped number at the user's text size instead of shrinking or hiding digits.
+			numberText.addView(number, rowParams(MATCH, WRAP, 2));
 			ImageButton copy=new ImageButton(context);
 			copy.setContentDescription(context.getString(R.string.qq_group_card_copy));
 			copy.setImageResource(R.drawable.ic_qq_group_copy);
 			copy.setColorFilter(primary);
-			copy.setScaleType(ImageView.ScaleType.FIT_CENTER);
-			copy.setPadding(V.dp(11), V.dp(11), V.dp(11), V.dp(11));
+			copy.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+			copy.setPadding(V.dp(12), V.dp(12), V.dp(12), V.dp(12));
 			copy.setStateListAnimator(null);
 			copy.setBackgroundTintList(null);
 			copy.setBackground(ripple(blend(railFill, primary, 0.10f), 8, primary));
@@ -269,7 +268,7 @@ public class QQGroupStatusDisplayItem extends StatusDisplayItem{
 				clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.qq_group_card_number_label), item.group.groupNumber));
 				Toast.makeText(context, R.string.qq_group_card_copied, Toast.LENGTH_SHORT).show();
 			});
-			numberRow.addView(copy, new LinearLayout.LayoutParams(V.dp(38), V.dp(38)));
+			numberRow.addView(copy, new LinearLayout.LayoutParams(actionSize, actionSize));
 			rail.addView(numberRow, new LinearLayout.LayoutParams(MATCH, WRAP));
 
 			boolean dark=UiUtils.isDarkTheme();
@@ -277,17 +276,19 @@ public class QQGroupStatusDisplayItem extends StatusDisplayItem{
 			int ctaText=color(context, dark ? R.attr.colorM3OnPrimary : R.attr.colorM3OnPrimaryContainer);
 			Button details=new Button(context);
 			details.setAllCaps(false);
-			details.setTextSize(16);
+			details.setSingleLine(false);
+			details.setEllipsize(null);
+			details.setTextSize(14);
 			details.setTypeface(typeface(600));
 			details.setTextColor(ctaText);
 			details.setGravity(Gravity.CENTER);
 			details.setLetterSpacing(0);
-			details.setMinHeight(0);
-			details.setMinimumHeight(0);
-			details.setPadding(0, 0, 0, 0);
+			details.setMinHeight(actionSize);
+			details.setMinimumHeight(actionSize);
 			details.setStateListAnimator(null);
 			details.setBackgroundTintList(null);
 			details.setBackground(ripple(ctaFill, 9, ctaText));
+			details.setPaddingRelative(V.dp(12), V.dp(6), V.dp(12), V.dp(6));
 			String label=context.getString(R.string.qq_group_card_details);
 			Drawable arrow=context.getDrawable(R.drawable.ic_novel_arrow_right).mutate();
 			arrow.setBounds(0, 0, V.dp(18), V.dp(18));
@@ -297,7 +298,7 @@ public class QQGroupStatusDisplayItem extends StatusDisplayItem{
 			details.setText(buttonText);
 			details.setContentDescription(label);
 			details.setOnClickListener(v->open(item));
-			rail.addView(details, rowParams(MATCH, V.dp(46), 17));
+			rail.addView(details, rowParams(MATCH, WRAP, 8));
 			card.addView(rail, new LinearLayout.LayoutParams(MATCH, WRAP));
 		}
 
@@ -355,11 +356,6 @@ public class QQGroupStatusDisplayItem extends StatusDisplayItem{
 		private static Typeface typeface(int weight){
 			if(Build.VERSION.SDK_INT>=28) return Typeface.create(Typeface.DEFAULT, weight, false);
 			return weight>=600 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT;
-		}
-
-		private static void lineHeight(TextView text, float sp){
-			float px=TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, text.getResources().getDisplayMetrics());
-			text.setLineSpacing(px-text.getPaint().getFontMetricsInt(null), 1f);
 		}
 
 		private static LinearLayout column(Context context){

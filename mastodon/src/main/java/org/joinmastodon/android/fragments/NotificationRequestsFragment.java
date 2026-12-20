@@ -23,7 +23,6 @@ import org.joinmastodon.android.model.NotificationRequest;
 import org.joinmastodon.android.model.viewmodel.AccountViewModel;
 import org.joinmastodon.android.ui.BetterItemAnimator;
 import org.joinmastodon.android.ui.DividerItemDecoration;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.Snackbar;
 import org.parceler.Parcels;
 
@@ -179,8 +178,6 @@ public class NotificationRequestsFragment extends MastodonRecyclerFragment<Notif
 			ava=findViewById(R.id.ava);
 			allow=findViewById(R.id.btn_allow);
 			mute=findViewById(R.id.btn_mute);
-			ava.setOutlineProvider(OutlineProviders.roundedRect(8));
-			ava.setClipToOutline(true);
 			allow.setOnClickListener(this::onAllowClick);
 			mute.setOnClickListener(this::onMuteClick);
 		}

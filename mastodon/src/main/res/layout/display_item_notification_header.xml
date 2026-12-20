@@ -27,32 +27,32 @@
 		android:layout_toEndOf="@id/icon"
 		android:layout_marginBottom="4dp"
 		android:orientation="horizontal">
-		<ImageView
+		<org.joinmastodon.android.ui.views.AvatarImageView
 			android:id="@+id/avatar1"
 			android:layout_width="28dp"
 			android:layout_height="28dp"
 			android:layout_marginEnd="8dp"/>
-		<ImageView
+		<org.joinmastodon.android.ui.views.AvatarImageView
 			android:id="@+id/avatar2"
 			android:layout_width="28dp"
 			android:layout_height="28dp"
 			android:layout_marginEnd="8dp"/>
-		<ImageView
+		<org.joinmastodon.android.ui.views.AvatarImageView
 			android:id="@+id/avatar3"
 			android:layout_width="28dp"
 			android:layout_height="28dp"
 			android:layout_marginEnd="8dp"/>
-		<ImageView
+		<org.joinmastodon.android.ui.views.AvatarImageView
 			android:id="@+id/avatar4"
 			android:layout_width="28dp"
 			android:layout_height="28dp"
 			android:layout_marginEnd="8dp"/>
-		<ImageView
+		<org.joinmastodon.android.ui.views.AvatarImageView
 			android:id="@+id/avatar5"
 			android:layout_width="28dp"
 			android:layout_height="28dp"
 			android:layout_marginEnd="8dp"/>
-		<ImageView
+		<org.joinmastodon.android.ui.views.AvatarImageView
 			android:id="@+id/avatar6"
 			android:layout_width="28dp"
 			android:layout_height="28dp"

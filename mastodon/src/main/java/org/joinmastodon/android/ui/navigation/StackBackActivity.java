@@ -1,8 +1,7 @@
 package org.joinmastodon.android.ui.navigation;
 
 import android.animation.Animator;
-import android.animation.AnimatorSet;
-import android.animation.ObjectAnimator;
+import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Fragment;
 import android.app.FragmentManager;
@@ -29,7 +28,6 @@ import java.util.function.BooleanSupplier;
 
 import me.grishka.appkit.FragmentStackActivity;
 import me.grishka.appkit.fragments.CustomTransitionsFragment;
-import me.grishka.appkit.utils.CubicBezierInterpolator;
 
 /** Back dispatch for the platform fragments hosted by AppKit; AppKit still owns the stack. */
 public abstract class StackBackActivity extends FragmentStackActivity{
@@ -53,7 +51,8 @@ public abstract class StackBackActivity extends FragmentStackActivity{
 	private SystemBack systemBack;
 	private Target registeredTarget;
 	private Gesture gesture;
-	private BackStackPreview.Commit previewCommit;
+	private BackStackPreview previewCommit;
+	private Animator predictiveExit;
 
 	/** An optional, visible same-window action with precedence over fragment callbacks. */
 	protected Runnable preferredBackAction(Fragment top){ return null; }
@@ -80,12 +79,14 @@ public abstract class StackBackActivity extends FragmentStackActivity{
 	@Override protected void onPause(){
 		resumed=false;
 		invalidateGesture();
+		endPredictiveExit();
 		refreshBackCallbacks();
 		super.onPause();
 	}
 
 	@Override protected void onSaveInstanceState(Bundle state){
 		invalidateGesture();
+		endPredictiveExit();
 		super.onSaveInstanceState(state);
 		refreshBackCallbacks();
 	}
@@ -93,6 +94,7 @@ public abstract class StackBackActivity extends FragmentStackActivity{
 	@Override protected void onDestroy(){
 		resumed=false;
 		invalidateGesture();
+		endPredictiveExit();
 		if(systemBack!=null){
 			getWindow().getDecorView().removeCallbacks(refreshAfterLifecycle);
 			getFragmentManager().unregisterFragmentLifecycleCallbacks(backLifecycle);
@@ -104,7 +106,7 @@ public abstract class StackBackActivity extends FragmentStackActivity{
 
 	@Override public void onWindowFocusChanged(boolean hasFocus){
 		super.onWindowFocusChanged(hasFocus);
-		if(!hasFocus) invalidateGesture();
+		if(!hasFocus){ invalidateGesture(); endPredictiveExit(); }
 	}
 
 	@Override public void showFragment(Fragment fragment){
@@ -200,7 +202,7 @@ public abstract class StackBackActivity extends FragmentStackActivity{
 				&& !blockInputEvents && runningAnimators.isEmpty() && canCommitBack();
 	}
 
-	private void startGesture(boolean fromLeft){
+	private void startGesture(boolean fromLeft,float startY){
 		cancelGesture();
 		Target chosen=registeredTarget;
 		BooleanSupplier owner=backOwner();
@@ -214,18 +216,34 @@ public abstract class StackBackActivity extends FragmentStackActivity{
 		View previousView=chosen.previous.getView();
 		BooleanSupplier permission=previewPermission(chosen.top,chosen.previous);
 		Gesture active=gesture;
-		active.preview=BackStackPreview.begin(content,chosen.outgoing,chosen.underneath,previousView,fromLeft,
-				()->active.valid && canDispatch() && canAnimateBack() && owner.getAsBoolean() && chosen.equals(target()),
-				permission,this::invalidateGesture);
+		active.preview=BackStackPreview.begin(content,chosen.outgoing,chosen.underneath,previousView,fromLeft,startY,
+				()->active.valid && canDispatch() && owner.getAsBoolean() && permission.getAsBoolean() && chosen.equals(target()),
+				this::invalidateGesture);
 	}
 
 	private boolean canAnimateBack(){
-		return !GlobalUserPreferences.reduceMotion && ValueAnimator.areAnimatorsEnabled()
-				&& (getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)==0;
+		return GlobalUserPreferences.isPredictiveBackAnimationEnabled() && !GlobalUserPreferences.reduceMotion
+				&& ValueAnimator.areAnimatorsEnabled() && (getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)==0;
 	}
 
-	private void progressGesture(float progress){
-		if(gesture!=null && gesture.preview!=null) gesture.preview.progress(progress);
+	public final void onPredictiveBackPreferenceChanged(){
+		if(!GlobalUserPreferences.isPredictiveBackAnimationEnabled()){
+			clearGesturePreview();
+			endPredictiveExit();
+		}
+	}
+
+	private void progressGesture(float progress,float y){
+		if(!canAnimateBack()) clearGesturePreview();
+		else if(gesture!=null && gesture.preview!=null) gesture.preview.progress(progress,y);
+	}
+
+	private void clearGesturePreview(){
+		if(gesture!=null && gesture.preview!=null){ gesture.preview.close(); gesture.preview=null; }
+	}
+
+	private void endPredictiveExit(){
+		if(predictiveExit!=null) predictiveExit.end();
 	}
 
 	private void cancelGesture(){
@@ -236,40 +254,52 @@ public abstract class StackBackActivity extends FragmentStackActivity{
 	private void invalidateGesture(){
 		if(gesture==null) return;
 		gesture.valid=false;
-		if(gesture.preview!=null){ gesture.preview.close(); gesture.preview=null; }
+		clearGesturePreview();
 	}
 
 	private void invokeSystemBack(){
+		if(!canAnimateBack()) clearGesturePreview();
 		Gesture active=gesture;
 		gesture=null;
 		if(active==null){ commit(registeredTarget,null); return; } // Button or accessibility Back.
-		BackStackPreview.Commit handoff=active.preview==null ? null : active.preview.finish();
-		if(active.valid && (active.preview==null || handoff!=null) && active.owner.getAsBoolean()) commit(active.target,handoff);
+		BackStackPreview preview=active.preview;
+		if(!active.valid || !active.owner.getAsBoolean() || preview!=null && !preview.isValid()){
+			if(preview!=null) preview.close();
+			return;
+		}
+		if(preview!=null && !preview.hasVisualProgress()){
+			preview.close();
+			preview=null;
+		}
+		commit(active.target,preview);
 	}
 
-	private void commit(Target chosen,BackStackPreview.Commit handoff){
-		if(chosen==null || !canDispatch() || !chosen.equals(target())) return;
+	private void commit(Target chosen,BackStackPreview handoff){
+		if(chosen==null || !canDispatch() || !chosen.equals(target())){
+			if(handoff!=null) handoff.close();
+			return;
+		}
 		if(chosen.action!=null) chosen.action.run();
 		else{
 			previewCommit=handoff;
 			try{ removeFragment(chosen.top,true); }
-			finally{ previewCommit=null; }
+			finally{
+				if(previewCommit!=null) previewCommit.close();
+				previewCommit=null;
+			}
 		}
 		refreshBackCallbacks();
 	}
 
 	@Override protected Animator createFragmentExitTransition(View previous,View outgoing){
-		var handoff=previewCommit;
-		if(handoff==null || handoff.outgoing()!=outgoing || handoff.previous()!=previous)
-			return super.createFragmentExitTransition(previous,outgoing);
-		if(handoff.progress()<=0f) return super.createFragmentExitTransition(previous,outgoing);
-		outgoing.setTranslationX(handoff.translation());
-		AnimatorSet remainder=new AnimatorSet();
-		remainder.playTogether(ObjectAnimator.ofFloat(outgoing,View.TRANSLATION_X,handoff.translation(),handoff.endX()),
-				ObjectAnimator.ofFloat(outgoing,View.ALPHA,outgoing.getAlpha(),0f));
-		remainder.setDuration(160);
-		remainder.setInterpolator(CubicBezierInterpolator.DEFAULT);
-		return remainder;
+		Animator continuation=previewCommit==null ? null : previewCommit.handOff(previous,outgoing);
+		if(continuation==null) return super.createFragmentExitTransition(previous,outgoing);
+		previewCommit=null;
+		predictiveExit=continuation;
+		continuation.addListener(new AnimatorListenerAdapter(){
+			@Override public void onAnimationEnd(Animator animator){ if(predictiveExit==animator) predictiveExit=null; }
+		});
+		return continuation;
 	}
 
 	private static final class Gesture{
@@ -335,8 +365,8 @@ public abstract class StackBackActivity extends FragmentStackActivity{
 	private static final class Api34{
 		@DoNotInline static OnBackInvokedCallback create(Api33 back,int ticket,Runnable invoke){
 			return new OnBackAnimationCallback(){
-				@Override public void onBackStarted(BackEvent event){ if(ticket==back.generation) back.host.startGesture(event.getSwipeEdge()==BackEvent.EDGE_LEFT); }
-				@Override public void onBackProgressed(BackEvent event){ if(ticket==back.generation) back.host.progressGesture(event.getProgress()); }
+				@Override public void onBackStarted(BackEvent event){ if(ticket==back.generation) back.host.startGesture(event.getSwipeEdge()==BackEvent.EDGE_LEFT,event.getTouchY()); }
+				@Override public void onBackProgressed(BackEvent event){ if(ticket==back.generation) back.host.progressGesture(event.getProgress(),event.getTouchY()); }
 				@Override public void onBackCancelled(){ if(ticket==back.generation) back.host.cancelGesture(); }
 				@Override public void onBackInvoked(){ invoke.run(); }
 			};

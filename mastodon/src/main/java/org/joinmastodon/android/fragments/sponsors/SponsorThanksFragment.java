@@ -34,8 +34,8 @@ import org.joinmastodon.android.model.sponsors.SponsorModels.ThanksItem;
 import org.joinmastodon.android.model.sponsors.SponsorModels.ThanksPage;
 import org.joinmastodon.android.sponsors.SponsorThanksController;
 import org.joinmastodon.android.sponsors.SponsorUi;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.utils.UiUtils;
+import org.joinmastodon.android.ui.views.CircularAvatarImageView;
 
 import me.grishka.appkit.Nav;
 import me.grishka.appkit.api.Callback;
@@ -245,8 +245,7 @@ public class SponsorThanksFragment extends ToolbarFragment{
 			};
 			// Resolve against the actual cell width, including split windows.
 			cell.addView(portrait, new LinearLayout.LayoutParams(-1, V.dp(56)));
-			avatar=new ImageView(parent.getContext()); avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
-			avatar.setOutlineProvider(OutlineProviders.OVAL); avatar.setClipToOutline(true);
+			avatar=new CircularAvatarImageView(parent.getContext()); avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
 			FrameLayout.LayoutParams imageParams=new FrameLayout.LayoutParams(-1, -1); imageParams.setMargins(V.dp(2), V.dp(2), V.dp(2), V.dp(2));
 			portrait.addView(avatar, imageParams);
 			// One listener per holder, never one per bind. Explicit cancellation also covers unattached/cached holders.

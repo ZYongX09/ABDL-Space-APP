@@ -62,6 +62,7 @@ import org.robolectric.shadows.ShadowLooper;
 @LooperMode(LooperMode.Mode.PAUSED)
 public class SettingsDisplayLiquidNavigationInteractionTest{
 	private static final String CHOICE="useIosLiquidNavigation";
+	private static final String BACK_CHOICE="usePredictiveBackAnimation";
 
 	private ActivityController<FragmentStackActivity> controller;
 	private FragmentStackActivity activity;
@@ -160,6 +161,66 @@ public class SettingsDisplayLiquidNavigationInteractionTest{
 		assertFalse(GlobalUserPreferences.useIosLiquidNavigation);
 		assertNull(field(SettingsDisplayFragment.class, "iosLiquidNavigationItem").get(fragment));
 		assertNoDialogEver();
+	}
+
+	@Test
+	@Config(sdk={34, 35})
+	public void predictiveBackDefaultsOnAndPersistsRealSwitchAndRowClicks() throws Exception{
+		launch(null, false, 256);
+		SwitchListItemViewHolder holder=predictiveBackHolder();
+		assertNotNull(holder);
+		M3Switch sw=findSwitch(holder.itemView);
+		assertNotNull(sw);
+		assertTrue(sw.isEnabled());
+		assertTrue(sw.isChecked());
+		assertFalse(prefs.contains(BACK_CHOICE));
+		assertEquals(R.string.settings_predictive_back_summary, holder.getItem().subtitleRes);
+
+		sw.performClick();
+		idleMain();
+		assertFalse(sw.isChecked());
+		assertFalse(GlobalUserPreferences.isPredictiveBackAnimationEnabled());
+		assertTrue(prefs.contains(BACK_CHOICE));
+		assertFalse(prefs.getBoolean(BACK_CHOICE, true));
+		GlobalUserPreferences.save();
+		GlobalUserPreferences.load();
+		assertFalse(GlobalUserPreferences.isPredictiveBackAnimationEnabled());
+
+		layoutList(); // A notified item has no stable adapter position until the next layout.
+		predictiveBackHolder().onClick();
+		idleMain();
+		assertTrue(prefs.getBoolean(BACK_CHOICE, false));
+		layoutList();
+		var rebound=predictiveBackHolder();
+		assertTrue(((CheckableListItem<?>)rebound.getItem()).checked);
+		assertTrue(findSwitch(rebound.itemView).isChecked());
+		GlobalUserPreferences.load();
+		assertTrue(GlobalUserPreferences.isPredictiveBackAnimationEnabled());
+		assertNoDialogEver();
+	}
+
+	@Test
+	@Config(sdk={26, 33})
+	public void predictiveBackItemIsHiddenBeforeAndroid14WithoutDiscardingTheChoice() throws Exception{
+		assertTrue(prefs.edit().putBoolean(BACK_CHOICE, false).commit());
+		launch(null, false, 256);
+		assertNull(predictiveBackHolder());
+		assertFalse(GlobalUserPreferences.isPredictiveBackAnimationEnabled());
+		GlobalUserPreferences.setPredictiveBackAnimationEnabled(true);
+		controller.pause();
+		idleMain();
+		assertTrue(prefs.contains(BACK_CHOICE));
+		assertFalse(prefs.getBoolean(BACK_CHOICE, true));
+	}
+
+	private SwitchListItemViewHolder predictiveBackHolder(){
+		for(int i=0; i<fragment.itemsAdapter.getItemCount(); i++){
+			if(fragment.itemsAdapter.getItem(i).titleRes!=R.string.settings_predictive_back) continue;
+			RecyclerView.ViewHolder holder=list.findViewHolderForAdapterPosition(i);
+			assertTrue("The actual Display list must bind the predictive back row", holder instanceof SwitchListItemViewHolder);
+			return (SwitchListItemViewHolder)holder;
+		}
+		return null;
 	}
 
 	@Test
@@ -547,9 +608,7 @@ public class SettingsDisplayLiquidNavigationInteractionTest{
 		assertNotNull(fragment.itemsAdapter);
 		list=(RecyclerView)field(BaseRecyclerFragment.class, "list").get(fragment);
 		assertNotNull(list);
-		list.measure(View.MeasureSpec.makeMeasureSpec(V.dp(480), View.MeasureSpec.EXACTLY),
-				View.MeasureSpec.makeMeasureSpec(V.dp(960), View.MeasureSpec.EXACTLY));
-		list.layout(0, 0, V.dp(480), V.dp(960));
+		layoutList();
 		idleMain();
 		for(int i=0; i<fragment.itemsAdapter.getItemCount(); i++){
 			if(fragment.itemsAdapter.getItem(i).titleRes==R.string.settings_ios_liquid_navigation){
@@ -566,6 +625,12 @@ public class SettingsDisplayLiquidNavigationInteractionTest{
 			assertSame(navigationItem, holder().getItem());
 			assertTrue(switchView().isEnabled());
 		}
+	}
+
+	private void layoutList(){
+		list.measure(View.MeasureSpec.makeMeasureSpec(V.dp(480), View.MeasureSpec.EXACTLY),
+				View.MeasureSpec.makeMeasureSpec(V.dp(960), View.MeasureSpec.EXACTLY));
+		list.layout(0, 0, V.dp(480), V.dp(960));
 	}
 
 	private void click(ClickTarget target){

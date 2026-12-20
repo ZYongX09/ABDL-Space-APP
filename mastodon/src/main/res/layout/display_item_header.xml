@@ -35,7 +35,7 @@
 		android:layout_alignBottom="@id/avatar"
 		android:background="@drawable/bg_status_header"/>
 
-	<ImageView
+	<org.joinmastodon.android.ui.views.AvatarImageView
 		android:id="@+id/avatar"
 		android:layout_width="40dp"
 		android:layout_height="40dp"

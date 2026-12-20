@@ -1,36 +1,32 @@
 package org.joinmastodon.android.fragments.qqgroups;
 
+import android.app.AlertDialog;
 import android.app.Fragment;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Bitmap;
+import android.content.res.Configuration;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.webkit.CookieManager;
-import android.webkit.GeolocationPermissions;
-import android.webkit.PermissionRequest;
-import android.webkit.RenderProcessGoneDetail;
-import android.webkit.SslErrorHandler;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceError;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
-import android.widget.Button;
-import android.widget.FrameLayout;
+import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.widget.ImageView;
-import android.widget.ProgressBar;
-import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.annotation.Nullable;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import org.joinmastodon.android.R;
 import org.joinmastodon.android.api.MastodonErrorResponse;
@@ -38,395 +34,375 @@ import org.joinmastodon.android.api.requests.qqgroups.QQGroupRequest;
 import org.joinmastodon.android.api.session.AccountSession;
 import org.joinmastodon.android.api.session.AccountSessionManager;
 import org.joinmastodon.android.api.session.ContentAccessCoordinator;
+import org.joinmastodon.android.fragments.qqgroups.QQGroupReadDiagnostic.Phase;
 import org.joinmastodon.android.qqgroups.QQGroupRetirements;
 import org.joinmastodon.android.qqgroups.QQGroupSource;
-import org.joinmastodon.android.ui.utils.UiUtils;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.Locale;
+import java.util.Objects;
 
-import androidx.annotation.Nullable;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
-import androidx.webkit.WebViewCompat;
-import androidx.webkit.WebViewFeature;
+import me.grishka.appkit.FragmentStackActivity;
 import me.grishka.appkit.Nav;
 import me.grishka.appkit.api.Callback;
 import me.grishka.appkit.api.ErrorResponse;
-import okhttp3.Call;
+import me.grishka.appkit.fragments.WindowInsetsAwareFragment;
+import me.grishka.appkit.utils.V;
 
-/** A QQ invite is fetched only for the active account and never used as a first-party request target. */
-public class QQGroupDetailFragment extends Fragment{
-	private static final long WEB_PAGE_TIMEOUT_MS=20_000;
+public class QQGroupDetailFragment extends Fragment implements WindowInsetsAwareFragment{
+	private enum Screen{ LOADING, READY, ERROR, ACCOUNT_UNAVAILABLE, REMOVED }
+	private record Ready(String number,Uri join){}
+
+	interface Reader{
+		void start();
+		void close();
+	}
+	interface PageListener{
+		boolean active();
+		void onIdentityLost();
+		void onPage(QQGroupRendered data,String resolved,Drawable avatar,Drawable cover,Drawable qr,boolean settled);
+		void onFailure(boolean verification);
+	}
+
 	private final Handler ui=new Handler(Looper.getMainLooper());
-	private Runnable pageTimeout;
-	private String account, groupID, headerScript;
-	private volatile String loadedInvite;
+	private QQGroupDetailView root;
+	private String account,groupID,scope;
 	private AccountSession session;
 	private ContentAccessCoordinator.Owner owner;
-	private FrameLayout webContainer;
-	private volatile WebView webView;
-	private ProgressBar progress;
-	private View errorPanel;
-	private ImageView errorIcon;
-	private TextView errorText;
-	private Button retry, openQQ;
-	private Uri joinUri;
-	private QQGroupRequest<QQGroupRequest.Group> detailRequest, refreshRequest;
 	private ContentAccessCoordinator.Cancelable gateSubscription;
 	private SharedPreferences accountPreferences;
-	private ExecutorService metadataExecutor;
-	private PageRead metadataRead;
-	private volatile int generation;
+	private QQGroupRequest<QQGroupRequest.Invite> inviteRequest;
+	private QQGroupRequest<QQGroupRequest.Receipt> reportRequest;
+	private QQGroupReadDiagnostic diagnostic;
+	private Reader reader;
+	private Screen screen;
+	private Ready ready;
+	private AlertDialog dialog;
+	private int generation;
+	private boolean closing;
+	private Runnable retirementSubscription;
 
 	private final SharedPreferences.OnSharedPreferenceChangeListener accountListener=(prefs,key)->{
-		if("lastActiveAccount".equals(key)) ui.post(()->{ if(webContainer!=null && !currentSession()) finish(); });
+		if("lastActiveAccount".equals(key)) ui.post(()->{ if(root!=null && !currentSession()) finish(); });
 	};
 
 	@Override public void onCreate(Bundle state){
 		super.onCreate(state);
 		account=getArguments()==null ? null : getArguments().getString("account");
-		groupID=getArguments()==null ? null : getArguments().getString("groupID");
+		String id=getArguments()==null ? null : getArguments().getString("groupID");
+		groupID=QQGroupRequest.isDetailId(id) ? id.toLowerCase(Locale.ROOT) : null;
 		session=account==null ? null : AccountSessionManager.getInstance().tryGetAccount(account);
 		owner=QQGroupRequest.isSupported(session) ? session.getContentAccessCoordinator().capture() : null;
+		if(owner!=null) scope=session.token.scope;
 	}
 
-	@Override public View onCreateView(LayoutInflater inflater, @Nullable ViewGroup container, Bundle state){
-		View root=inflater.inflate(R.layout.fragment_qq_group_detail, container, false);
-		webContainer=root.findViewById(R.id.qq_group_web_container);
-		progress=root.findViewById(R.id.qq_group_progress);
-		errorPanel=root.findViewById(R.id.qq_group_error);
-		errorIcon=root.findViewById(R.id.qq_group_error_icon);
-		errorText=root.findViewById(R.id.qq_group_error_text);
-		retry=root.findViewById(R.id.qq_group_retry);
-		openQQ=root.findViewById(R.id.qq_group_open_qq);
-		metadataExecutor=Executors.newSingleThreadExecutor();
-		root.findViewById(R.id.qq_group_detail_back_button).setOnClickListener(v->finish());
-		retry.setOnClickListener(v->loadDetail(false));
-		openQQ.setOnClickListener(v->{ if(currentSession() && joinUri!=null) launchQQ(joinUri); });
-		ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets)->{
-			Insets bars=insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
-			view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-			return insets;
-		});
-		ViewCompat.requestApplyInsets(root);
+	@Override public View onCreateView(LayoutInflater inflater,@Nullable ViewGroup container,Bundle state){
+		root=(QQGroupDetailView)inflater.inflate(R.layout.fragment_qq_group_detail,container,false);
+		root.actions(this::finish,this::launchQQ,this::copyGroupNumber,this::retry);
+		root.setAssetAction(this::confirmAsset);
+		closing=false;
 		return root;
 	}
 
-	@Override public void onViewCreated(View view, Bundle state){
-		super.onViewCreated(view, state);
-		if(!QQGroupRequest.isId(groupID) || !currentSession()){
-			showError(R.string.qq_group_detail_account_unavailable, false);
+	@Override public void onViewCreated(View view,Bundle state){
+		super.onViewCreated(view,state);
+		if(groupID==null || !currentSession()){
+			showNotice(Screen.ACCOUNT_UNAVAILABLE,R.string.qq_group_detail_account_unavailable);
 			return;
 		}
-		accountPreferences=getActivity().getSharedPreferences("account_manager", Context.MODE_PRIVATE);
+		accountPreferences=getActivity().getSharedPreferences("account_manager",Context.MODE_PRIVATE);
 		accountPreferences.registerOnSharedPreferenceChangeListener(accountListener);
 		gateSubscription=session.getContentAccessCoordinator().observe(snapshot->{
-			if(snapshot.withholdsContent()) ui.post(()->{ if(webContainer!=null) finish(); });
+			if(snapshot.withholdsContent() || !currentSession()) ui.post(()->{ if(root==view && !closing) finish(); });
 		});
-		loadDetail(false);
+		retirementSubscription=QQGroupRetirements.observe(id->{
+			if(root==view && !closing && groupID.equals(id) && screen!=Screen.REMOVED) showRemoved();
+		});
+		loadDetail();
 	}
+
+	@Override public void onApplyWindowInsets(WindowInsets insets){
+		if(root==null) return;
+		Insets bars=WindowInsetsCompat.toWindowInsetsCompat(insets,root).getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+		root.setPadding(bars.left,bars.top,bars.right,bars.bottom);
+	}
+
+	@Override public boolean wantsLightStatusBar(){ return root!=null && root.wantsLightBars(); }
+	@Override public boolean wantsLightNavigationBar(){ return wantsLightStatusBar(); }
 
 	@Override public void onResume(){
 		super.onResume();
-		if(webView!=null && !currentSession()) finish();
+		if(root==null || closing) return;
+		if(screen!=Screen.ACCOUNT_UNAVAILABLE && owner!=null && !currentSession()) finish();
+		else updatePalette();
+	}
+
+	@Override public void onStop(){
+		if(root!=null && !closing && (reader!=null || inviteRequest!=null)){
+			diagnostic.event(Phase.SCREEN_STOPPED);
+			cancelPending();
+			showNotice(Screen.ERROR,R.string.qq_group_detail_interrupted);
+		}
+		super.onStop();
+	}
+
+	@Override public void onConfigurationChanged(Configuration configuration){
+		super.onConfigurationChanged(configuration);
+		if(root!=null){
+			updatePalette();
+			ViewCompat.requestApplyInsets(root);
+		}
+	}
+
+	private void updatePalette(){
+		if(root.refreshPalette() && getActivity() instanceof FragmentStackActivity stack) stack.invalidateSystemBarColors(this);
 	}
 
 	private boolean currentSession(){
 		var sessions=AccountSessionManager.getInstance();
 		return session!=null && account.equals(sessions.getLastActiveAccountID()) && sessions.tryGetAccount(account)==session
-				&& owner!=null && owner.canFetchMedia();
+				&& owner!=null && owner.canFetchMedia() && session.token!=null && Objects.equals(scope,session.token.scope);
 	}
 
-	private boolean accepts(int token){ return webContainer!=null && token==generation && currentSession(); }
+	private boolean accepts(int token){
+		if(root==null || closing || token!=generation) return false;
+		if(currentSession()) return true;
+		finish();
+		return false;
+	}
 
-	private void loadDetail(boolean retried){
-		if(webContainer==null || !currentSession()) return;
+	private void retry(){ if(screen==Screen.ERROR) loadDetail(); }
+
+	private void loadDetail(){
+		if(root==null || closing) return;
+		if(!currentSession()){ finish(); return; }
 		cancelPending();
-		destroyWebContent();
 		if(QQGroupRetirements.isRemoved(groupID)){ showRemoved(); return; }
+		screen=Screen.LOADING;
+		root.showLoading();
 		int token=generation;
-		errorPanel.setVisibility(View.GONE);
-		progress.setVisibility(View.VISIBLE);
-		detailRequest=QQGroupRequest.detail(groupID);
-		detailRequest.bindNBWSession(session);
-		detailRequest.setNBWCancellationCleanup(()->{
-			if(!accepts(token)) return;
-			detailRequest=null;
-			showError(R.string.qq_group_detail_unavailable, true);
+		var attempt=new QQGroupReadDiagnostic();
+		diagnostic=attempt;
+		attempt.event(Phase.INVITE_REQUESTED);
+		var request=QQGroupRequest.invite(groupID);
+		inviteRequest=request;
+		request.bindNBWSession(session);
+		request.setNBWCancellationCleanup(()->{
+			if(inviteRequest!=request || !accepts(token)) return;
+			inviteRequest=null;
+			attempt.event(Phase.INVITE_CANCELED);
+			showNotice(Screen.ERROR,R.string.qq_group_detail_interrupted);
 		});
-		detailRequest.setCallback(new Callback<>(){
-			@Override public void onSuccess(QQGroupRequest.Group group){
-				if(!accepts(token)) return;
-				detailRequest=null;
-				if(!QQGroupRequest.isGroupNumber(group.group_number) || group.link_revision<=0 || !QQGroupSource.validShareUrl(group.share_url)){
-					showError(R.string.qq_group_detail_unavailable, true);
+		request.setCallback(new Callback<>(){
+			@Override public void onSuccess(QQGroupRequest.Invite invite){
+				if(inviteRequest!=request || !accepts(token)) return;
+				inviteRequest=null;
+				attempt.event(Phase.INVITE_RECEIVED);
+				if(QQGroupRetirements.isRemoved(groupID)){ showRemoved(); return; }
+				readOnDevice(token,invite);
+			}
+			@Override public void onError(ErrorResponse error){
+				if(inviteRequest!=request || !accepts(token)) return;
+				inviteRequest=null;
+				int status=error instanceof MastodonErrorResponse response ? response.httpStatus : 0;
+				boolean invalid=status>=200 && status<300;
+				attempt.http(invalid ? Phase.INVITE_INVALID : Phase.INVITE_FAILED,status);
+				if(QQGroupRequest.isRemoved(error)) showRemoved();
+				else showNotice(Screen.ERROR,invalid ? R.string.qq_group_detail_invalid_invite : R.string.qq_group_detail_unavailable);
+			}
+		}).exec(account);
+	}
+
+	Reader createReader(QQGroupRequest.Invite invite,PageListener listener){ return new QQGroupPageReader(root,invite,listener,diagnostic); }
+
+	private void readOnDevice(int token,QQGroupRequest.Invite invite){
+		reader=createReader(invite,new PageListener(){
+			private String destination;
+			@Override public boolean active(){ return reader!=null && accepts(token); }
+			@Override public void onIdentityLost(){
+				if(!active()) return;
+				clearReady();
+				screen=Screen.LOADING;
+				root.showLoading();
+			}
+			@Override public void onFailure(boolean verification){
+				if(!active()) return;
+				stopReader();
+				showNotice(Screen.ERROR,verification ? R.string.qq_group_detail_verification_required : R.string.qq_group_detail_device_read_failed);
+			}
+			@Override public void onPage(QQGroupRendered data,String resolved,Drawable avatar,Drawable cover,Drawable qr,boolean settled){
+				if(!active()) return;
+				if(!invite.number.equals(data.number())){
+					diagnostic.event(Phase.GROUP_MISMATCH);
+					onFailure(false);
 					return;
 				}
-				readPage(token,group,retried);
-			}
-			@Override public void onError(ErrorResponse error){
-				if(!accepts(token)) return;
-				detailRequest=null;
-				if(QQGroupRequest.isRemoved(error)) showRemoved();
-				else showError(R.string.qq_group_detail_unavailable, true);
-			}
-		}).exec(account);
-	}
-
-	private void readPage(int token, QQGroupRequest.Group group, boolean retried){
-		PageRead read=new PageRead();
-		metadataRead=read;
-		metadataExecutor.execute(()->{
-			QQGroupSource.Page page=null;
-			try{ page=QQGroupSource.readPage(group.share_url, read::register); }
-			catch(IOException | RuntimeException ignored){}
-			QQGroupSource.Page result=page;
-			ui.post(()->{
-				if(!accepts(token)) return;
-				metadataRead=null;
-				String observation=observationFor(result, group.group_number);
-				if(result!=null && (!"unavailable".equals(observation) || result.observation.groupNumber==null)
-						&& "qun.qq.com".equals(Uri.parse(result.finalUrl).getHost())){
-					loadWebPage(result.finalUrl, "available".equals(observation) ? group.group_number : null);
-				}else{
-					showError(R.string.qq_group_detail_unavailable, true);
+				if(!QQGroupPageReader.isDestination(invite.url,resolved) || destination!=null && !destination.equals(resolved)){
+					diagnostic.event(Phase.DESTINATION_REJECTED);
+					onFailure(false);
+					return;
 				}
-				refresh(token,group,observation,retried);
-			});
+				if(ready==null){
+					Uri join=QQGroupSource.qqJoinUriForShare(resolved,invite.number);
+					if(join==null){
+						diagnostic.event(Phase.JOIN_URI_REJECTED);
+						onFailure(false);
+						return;
+					}
+					destination=resolved;
+					ready=new Ready(invite.number,join);
+				}
+				screen=Screen.READY;
+				root.showRendered(data,settled,settled);
+				if(avatar!=null || settled) root.setAvatar(avatar);
+				if(cover!=null || settled) root.setCover(cover);
+				if(!settled) return;
+				diagnostic.event(Phase.SNAPSHOT_SETTLED);
+				root.setQr(qr,qr==null ? null : ()->showQr(qr));
+				stopReader();
+				if(invite.canReport() && accepts(token)) report(token,invite,data);
+			}
 		});
+		reader.start();
 	}
 
-	static String observationFor(@Nullable QQGroupSource.Page page,String number){
-		if(page==null || number==null || !number.equals(page.observation.groupNumber)) return "unavailable";
-		return switch(page.observation.state){
-			case AVAILABLE -> "available";
-			case SUSPECTED -> "suspected";
-			case UNAVAILABLE -> "unavailable";
-		};
-	}
-
-	private void refresh(int token, QQGroupRequest.Group group, String observation, boolean retried){
-		// The observation is advisory. Only the server may declare a group retired.
-		refreshRequest=QQGroupRequest.refresh(groupID, group.link_revision, observation);
-		refreshRequest.bindNBWSession(session);
-		refreshRequest.setCallback(new Callback<>(){
-			@Override public void onSuccess(QQGroupRequest.Group updated){
-				if(!accepts(token)) return;
-				refreshRequest=null;
-				if(updated.link_revision!=group.link_revision || !group.share_url.equals(updated.share_url)) inviteChanged(retried);
+	private void report(int token,QQGroupRequest.Invite invite,QQGroupRendered data){
+		QQGroupRequest<QQGroupRequest.Receipt> request;
+		var observation=data.observation();
+		if(observation==null) return;
+		try{ request=QQGroupRequest.observe(invite,observation); }
+		catch(IOException | IllegalArgumentException invalid){ return; }
+		reportRequest=request;
+		request.bindNBWSession(session);
+		request.setNBWCancellationCleanup(()->{ if(reportRequest==request) reportRequest=null; });
+		diagnostic.event(Phase.OBSERVATION_REQUESTED);
+		request.setCallback(new Callback<>(){
+			@Override public void onSuccess(QQGroupRequest.Receipt receipt){
+				if(reportRequest!=request || !accepts(token)) return;
+				reportRequest=null;
+				diagnostic.event(receipt.wasRecorded() ? Phase.OBSERVATION_RECORDED : Phase.OBSERVATION_SUPERSEDED);
 			}
 			@Override public void onError(ErrorResponse error){
-				if(!accepts(token)) return;
-				refreshRequest=null;
-				if(QQGroupRequest.isRemoved(error)){ showRemoved(); return; }
-				if(error instanceof MastodonErrorResponse http && http.httpStatus==409) inviteChanged(retried);
+				if(reportRequest!=request || !accepts(token)) return;
+				reportRequest=null;
+				int status=error instanceof MastodonErrorResponse response ? response.httpStatus : 0;
+				boolean conflict=QQGroupRequest.isVersionConflict(error);
+				diagnostic.http(conflict ? Phase.OBSERVATION_CONFLICT : Phase.OBSERVATION_FAILED,status);
+				if(QQGroupRequest.isRemoved(error)) showRemoved();
+				else if(conflict) showNotice(Screen.ERROR,R.string.qq_group_detail_invite_changed);
+				else if(!QQGroupRequest.isObservationTicketInvalid(error) && (status==401 || status==403)) finish();
 			}
 		}).exec(account);
 	}
 
-	private void inviteChanged(boolean retried){
-		if(!retried) loadDetail(true);
-		else showError(R.string.qq_group_detail_unavailable, true);
+	private Ready readyForAction(){
+		if(!accepts(generation) || screen!=Screen.READY || !isResumed() || root.getWindowToken()==null) return null;
+		if(QQGroupRetirements.isRemoved(groupID)){ showRemoved(); return null; }
+		return ready;
 	}
 
-	@android.annotation.SuppressLint("SetJavaScriptEnabled")
-	private void loadWebPage(String url, @Nullable String verifiedNumber){
-		if(!QQGroupSource.validShareUrl(url) || !"qun.qq.com".equals(Uri.parse(url).getHost())){
-			showError(R.string.qq_group_detail_unavailable, true);
-			return;
-		}
-		try{
-			startWebPage(url,verifiedNumber);
-		}catch(RuntimeException unavailable){
-			showError(R.string.qq_group_detail_unavailable, true);
-		}
+	private void copyGroupNumber(){
+		Ready rendered=readyForAction();
+		if(rendered==null) return;
+		Context context=root.getContext();
+		ClipboardManager clipboard=context.getSystemService(ClipboardManager.class);
+		if(clipboard==null) return;
+		clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.qq_group_card_copy),rendered.number()));
+		if(Build.VERSION.SDK_INT<33) Toast.makeText(context,R.string.qq_group_card_copied,Toast.LENGTH_SHORT).show();
 	}
 
-	@android.annotation.SuppressLint("SetJavaScriptEnabled")
-	private void startWebPage(String url, @Nullable String verifiedNumber){
-		WebView view=new WebView(webContainer.getContext());
-		loadedInvite=url;
-		joinUri=QQGroupSource.qqJoinUriForShare(url,verifiedNumber);
-		webView=view;
-		view.setBackgroundColor(UiUtils.getThemeColor(view.getContext(),R.attr.colorM3Background));
-		view.setSaveEnabled(false);
-		view.setSaveFromParentEnabled(false);
-		WebSettings settings=view.getSettings();
-		settings.setJavaScriptEnabled(true);
-		settings.setAllowFileAccess(false);
-		settings.setAllowContentAccess(false);
-		settings.setAllowFileAccessFromFileURLs(false);
-		settings.setAllowUniversalAccessFromFileURLs(false);
-		settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-		settings.setJavaScriptCanOpenWindowsAutomatically(false);
-		settings.setSupportMultipleWindows(false);
-		settings.setGeolocationEnabled(false);
-		settings.setMediaPlaybackRequiresUserGesture(true);
-		settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
-		CookieManager.getInstance().setAcceptThirdPartyCookies(view,false);
-		view.setWebViewClient(new Client());
-		view.setWebChromeClient(new WebChromeClient(){
-			@Override public void onPermissionRequest(PermissionRequest request){ request.deny(); }
-			@Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback){ callback.invoke(origin,false,false); }
-			@Override public boolean onShowFileChooser(WebView web, android.webkit.ValueCallback<Uri[]> callback, FileChooserParams params){ callback.onReceiveValue(null); return true; }
-		});
-		view.setDownloadListener((u,a,d,t,s)->{
-			if(view==webView && (pageTimeout!=null || isExpectedPage(u))) showError(R.string.qq_group_detail_unavailable,true);
-		});
-		String script=headerScript(view);
-		if(script!=null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
-			WebViewCompat.addDocumentStartJavaScript(view,script,Set.of("https://qun.qq.com"));
-		webContainer.addView(view,new FrameLayout.LayoutParams(-1,-1));
-		pageTimeout=()->{
-			if(view==webView) showError(R.string.qq_group_detail_unavailable,true);
-		};
-		ui.postDelayed(pageTimeout,WEB_PAGE_TIMEOUT_MS);
-		view.loadUrl(url,Map.of("Cache-Control","no-cache, no-store"));
-	}
-
-	private void launchQQ(Uri uri){
-		Intent intent=new Intent(Intent.ACTION_VIEW,uri);
+	private void launchQQ(){
+		Ready rendered=readyForAction();
+		if(rendered==null || reader!=null) return;
+		Intent intent=new Intent(Intent.ACTION_VIEW,rendered.join());
 		intent.addCategory(Intent.CATEGORY_BROWSABLE);
 		intent.setPackage("com.tencent.mobileqq");
 		try{ startActivity(intent); }
-		catch(ActivityNotFoundException missing){ Toast.makeText(getActivity(),R.string.qq_group_detail_qq_missing,Toast.LENGTH_SHORT).show(); }
-		catch(SecurityException refused){ Toast.makeText(getActivity(),R.string.qq_group_detail_qq_failed,Toast.LENGTH_SHORT).show(); }
+		catch(ActivityNotFoundException missing){ Toast.makeText(root.getContext(),R.string.qq_group_detail_qq_missing,Toast.LENGTH_SHORT).show(); }
+		catch(SecurityException refused){ Toast.makeText(root.getContext(),R.string.qq_group_detail_qq_failed,Toast.LENGTH_SHORT).show(); }
 	}
 
-	static boolean allowsWebRequest(String invite,Uri uri,String method,boolean mainFrame){
-		if(invite==null || uri==null) return false;
-		if(mainFrame) return "GET".equals(method) && invite.equals(uri.toString());
-		return ("GET".equals(method) || "HEAD".equals(method)) && allowedResource(uri);
+	private void showQr(Drawable drawable){
+		if(readyForAction()==null || dialog!=null) return;
+		ImageView image=new ImageView(root.getContext());
+		image.setImageDrawable(drawable);
+		image.setAdjustViewBounds(true);
+		image.setPadding(V.dp(20),V.dp(20),V.dp(20),V.dp(20));
+		image.setContentDescription(getString(R.string.qq_group_detail_qr));
+		dialog=new AlertDialog.Builder(root.getContext()).setView(image).setPositiveButton(android.R.string.ok,null).create();
+		dialog.setOnDismissListener(d->{ image.setImageDrawable(null); if(dialog==d) dialog=null; });
+		dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+		dialog.show();
 	}
 
-	private static boolean allowedResource(Uri uri){
-		if(!"https".equals(uri.getScheme()) || uri.getUserInfo()!=null || uri.getPort()!=-1) return false;
-		String host=uri.getHost();
-		return host!=null && (host.equals("qun.qq.com") || host.equals("static-res.qq.com") || host.equals("open.mobile.qq.com")
-				|| host.endsWith(".qlogo.cn") || host.endsWith(".gtimg.cn") || host.equals("qq-web.cdn-go.cn") || host.equals("tam.cdn-go.cn"));
-	}
-
-	private boolean isExpectedPage(String url){
-		String invite=loadedInvite;
-		return invite!=null && invite.equals(url);
-	}
-
-	private void clearPageTimeout(){
-		if(pageTimeout!=null) ui.removeCallbacks(pageTimeout);
-		pageTimeout=null;
-	}
-
-	private String headerScript(WebView view){
-		if(headerScript==null){
-			try(InputStream stream=view.getContext().getAssets().open("qq_group_header.js")){
-				headerScript=new String(QQGroupSource.readBytes(stream,8192),StandardCharsets.UTF_8);
-			}catch(IOException ignored){}
-		}
-		return headerScript;
+	private void confirmAsset(String asset){
+		Ready source=readyForAction();
+		if(source==null || dialog!=null || reader!=null) return;
+		int label=switch(asset){
+			case "files" -> R.string.qq_group_detail_files;
+			case "albums" -> R.string.qq_group_detail_albums;
+			case "highlights" -> R.string.qq_group_detail_highlights;
+			default -> 0;
+		};
+		if(label==0) return;
+		dialog=new AlertDialog.Builder(root.getContext()).setMessage(getString(R.string.qq_group_detail_asset_prompt,getString(label)))
+				.setNegativeButton(android.R.string.cancel,null)
+				.setPositiveButton(R.string.qq_group_detail_open_qq,(d,which)->{ if(source==readyForAction()) launchQQ(); }).create();
+		dialog.setOnDismissListener(d->{ if(dialog==d) dialog=null; });
+		dialog.show();
 	}
 
 	private void showRemoved(){
 		cancelPending();
+		showNotice(Screen.REMOVED,R.string.qq_group_detail_removed);
 		QQGroupRetirements.record(groupID);
-		showError(R.string.qq_group_detail_removed,false);
 	}
 
-	private void showError(int text,boolean canRetry){
-		destroyWebContent();
-		progress.setVisibility(View.GONE);
-		errorPanel.setVisibility(View.VISIBLE);
-		errorIcon.setVisibility(text==R.string.qq_group_detail_removed ? View.VISIBLE : View.GONE);
-		errorText.setText(text);
-		retry.setVisibility(canRetry ? View.VISIBLE : View.GONE);
+	private void showNotice(Screen next,int message){
+		clearReady();
+		screen=next;
+		root.showNotice(message,next==Screen.ERROR,next==Screen.REMOVED);
 	}
 
-	private void destroyWebContent(){
-		clearPageTimeout();
-		loadedInvite=null;
-		joinUri=null;
-		if(openQQ!=null) openQQ.setVisibility(View.GONE);
-		WebView old=webView;
-		webView=null;
-		if(old==null) return;
-		if(old.getParent() instanceof ViewGroup parent) parent.removeView(old);
-		old.destroy();
+	private void clearReady(){
+		ready=null;
+		if(dialog!=null){ dialog.dismiss(); dialog=null; }
+	}
+
+	private void stopReader(){
+		Reader old=reader;
+		reader=null;
+		if(old!=null) old.close();
 	}
 
 	private void cancelPending(){
 		generation++;
-		if(detailRequest!=null){ detailRequest.cancel(); detailRequest=null; }
-		if(refreshRequest!=null){ refreshRequest.cancel(); refreshRequest=null; }
-		if(metadataRead!=null){ metadataRead.cancel(); metadataRead=null; }
+		diagnostic=null;
+		if(inviteRequest!=null){ inviteRequest.cancel(); inviteRequest=null; }
+		if(reportRequest!=null){ reportRequest.cancel(); reportRequest=null; }
+		stopReader();
+		clearReady();
 	}
 
 	private void finish(){
+		if(closing) return;
+		closing=true;
+		if(reader!=null || inviteRequest!=null) diagnostic.event(Phase.SCREEN_CLOSED);
 		cancelPending();
-		destroyWebContent();
-		if(isAdded()) Nav.finish(this);
+		QQGroupDetailView view=root;
+		if(view!=null) view.clear();
+		// AppKit executes pending transactions synchronously; onResume can itself run inside one.
+		ui.post(()->{ if(root==view && closing && isAdded()) Nav.finish(this); });
 	}
 
 	@Override public void onDestroyView(){
+		closing=true;
 		cancelPending();
 		if(gateSubscription!=null){ gateSubscription.cancel(); gateSubscription=null; }
+		if(retirementSubscription!=null){ retirementSubscription.run(); retirementSubscription=null; }
 		if(accountPreferences!=null){ accountPreferences.unregisterOnSharedPreferenceChangeListener(accountListener); accountPreferences=null; }
-		destroyWebContent();
-		metadataExecutor.shutdownNow();
-		metadataExecutor=null;
-		webContainer=null;
-		openQQ=null;
+		root.clear();
+		root=null;
 		super.onDestroyView();
-	}
-
-	private static final class PageRead{
-		private final AtomicReference<Call> call=new AtomicReference<>();
-		private volatile boolean cancelled;
-		void register(Call request){ call.set(request); if(cancelled) request.cancel(); }
-		void cancel(){ cancelled=true; Call request=call.get(); if(request!=null) request.cancel(); }
-	}
-
-	private final class Client extends WebViewClient{
-		@Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){
-			return view!=webView || !currentSession() || !request.isForMainFrame()
-					|| !"GET".equals(request.getMethod()) || !isExpectedPage(request.getUrl().toString());
-		}
-		@Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){
-			if(view==webView && allowsWebRequest(loadedInvite,request.getUrl(),request.getMethod(),request.isForMainFrame())) return null;
-			return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",Map.of("Cache-Control","no-store"),new ByteArrayInputStream(new byte[0]));
-		}
-		@Override public void onPageStarted(WebView view,String url,Bitmap favicon){
-			if(view==webView && (!currentSession() || !isExpectedPage(url))) showError(R.string.qq_group_detail_unavailable,true);
-		}
-		@Override public void onPageFinished(WebView view,String url){
-			if(view!=webView || !isExpectedPage(url)) return;
-			if(!currentSession()){ finish(); return; }
-			String script=headerScript(view);
-			if(script!=null) view.evaluateJavascript(script,null);
-			clearPageTimeout();
-			progress.setVisibility(View.GONE);
-			openQQ.setVisibility(joinUri==null ? View.GONE : View.VISIBLE);
-		}
-		@Override public void onReceivedError(WebView view,WebResourceRequest request,WebResourceError error){
-			if(view==webView && request.isForMainFrame()) showError(R.string.qq_group_detail_unavailable,true);
-		}
-		@Override public void onReceivedHttpError(WebView view,WebResourceRequest request,WebResourceResponse response){
-			if(view==webView && request.isForMainFrame()) showError(R.string.qq_group_detail_unavailable,true);
-		}
-		@Override public void onReceivedSslError(WebView view,SslErrorHandler handler,android.net.http.SslError error){
-			handler.cancel();
-			if(view==webView && isExpectedPage(error.getUrl())) showError(R.string.qq_group_detail_unavailable,true);
-		}
-		@Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail){
-			if(view==webView) showError(R.string.qq_group_detail_unavailable,true);
-			return true;
-		}
 	}
 }

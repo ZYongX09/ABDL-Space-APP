@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.os.Build;
 import android.util.Pair;
+import android.view.View;
 import android.view.Window;
 import android.window.OnBackInvokedCallback;
 
@@ -19,6 +20,7 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 
 /** Drives committed Back on the selected window. Real gesture/focus/IME routing still needs a device. */
 @SuppressWarnings("deprecation")
@@ -52,6 +54,18 @@ public final class ActivityBackTestSupport{
 		ReflectionHelpers.setField(info,"privateFlagsExt",oldFlags | backFlag);
 	}
 
+	/** Software canvas pixel tests cannot replay hardware-window RenderNodes. */
+	public static void useSoftwareWindow(View view){
+		Object attachInfo=ReflectionHelpers.getField(view,"mAttachInfo");
+		assertNotNull("Attach the test window first",attachInfo);
+		ReflectionHelpers.setField(attachInfo,"mHardwareAccelerated",false);
+	}
+
+	/** Returns the only default-priority application callback, excluding the platform fallback. */
+	public static OnBackInvokedCallback registeredAppCallback(Activity activity){
+		return Api33.registeredAppCallback(activity.getWindow());
+	}
+
 	public static void commit(Activity activity){
 		if(Build.VERSION.SDK_INT>=33) Api33.commit(activity.getWindow(), true);
 		else activity.onBackPressed();
@@ -63,6 +77,28 @@ public final class ActivityBackTestSupport{
 	}
 
 	private static final class Api33{
+		static OnBackInvokedCallback registeredAppCallback(Window window){
+			var proxy=window.getOnBackInvokedDispatcher();
+			Object dispatcher=ReflectionHelpers.getField(proxy,"mActualDispatcher");
+			OnBackInvokedCallback callback=null;
+			if(dispatcher!=null){
+				java.util.Map<OnBackInvokedCallback,Integer> registered=ReflectionHelpers.getField(dispatcher,"mAllCallbacks");
+				for(var entry:registered.entrySet()){
+					if(entry.getValue()!=android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) continue;
+					assertNull("Only one app callback should own Back",callback);
+					callback=entry.getKey();
+				}
+			}else{
+				List<Pair<OnBackInvokedCallback,Integer>> callbacks=ReflectionHelpers.getField(proxy,"mCallbacks");
+				for(var entry:callbacks){
+					if(entry.second!=android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) continue;
+					assertNull("Only one app callback should own Back",callback);
+					callback=entry.first;
+				}
+			}
+			return callback;
+		}
+
 		static void commit(Window window, boolean appCallback){
 			var proxy=window.getOnBackInvokedDispatcher();
 			Object dispatcher=ReflectionHelpers.getField(proxy,"mActualDispatcher");

@@ -1,11 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-	<string name="qq_group_detail_removed">此群聊疑似已被封禁</string>
-	<string name="qq_group_detail_unavailable">QQ 群页面暂不可用，请稍后重试。</string>
-	<string name="qq_group_detail_retry">重试</string>
-	<string name="qq_group_detail_back">返回</string>
-	<string name="qq_group_detail_open_qq">打开 QQ</string>
-	<string name="qq_group_detail_qq_missing">未安装 QQ</string>
-	<string name="qq_group_detail_qq_failed">无法打开 QQ</string>
-	<string name="qq_group_detail_account_unavailable">当前账号不可用，请返回后重试。</string>
+	<string name="qq_group_detail_removed">This QQ group may have been banned</string>
+	<string name="qq_group_detail_unavailable">Couldn’t get the group invite from ABDL Space. Please try again later.</string>
+	<string name="qq_group_detail_invalid_invite">ABDL Space returned an invalid group invite. Please try again later.</string>
+	<string name="qq_group_detail_invite_changed">The group invite has changed. Retry to load the latest details.</string>
+	<string name="qq_group_detail_interrupted">Loading was interrupted. Tap Retry to load the group again.</string>
+	<string name="qq_group_detail_retry">Retry</string>
+	<string name="qq_group_detail_back">Back</string>
+	<string name="qq_group_detail_open_qq">Open QQ</string>
+	<string name="qq_group_detail_qq_missing">QQ isn’t installed</string>
+	<string name="qq_group_detail_qq_failed">Couldn’t open QQ</string>
+	<string name="qq_group_detail_account_unavailable">This account is unavailable. Go back and try again.</string>
+	<string name="qq_group_detail_apply">Apply to join</string>
+	<string name="qq_group_detail_count_unknown">Member count unavailable</string>
+	<string name="qq_group_detail_members">@string/qq_group_card_members</string>
+	<string name="qq_group_detail_copy">Copy</string>
+	<string name="qq_group_detail_qr">Group QR code</string>
+	<string name="qq_group_detail_created">Created on %1$s</string>
+	<string name="qq_group_detail_distribution">Member breakdown</string>
+	<string name="qq_group_detail_gender">Gender</string>
+	<string name="qq_group_detail_region">Region</string>
+	<string name="qq_group_detail_age">Age</string>
+	<string name="qq_group_detail_assets">Group resources</string>
+	<string name="qq_group_detail_files">Files</string>
+	<string name="qq_group_detail_albums">Albums</string>
+	<string name="qq_group_detail_highlights">Highlights</string>
+	<string name="qq_group_detail_asset_prompt">View %1$s inside the group in QQ. Open its group card in QQ?</string>
+	<string name="qq_group_detail_verification_required">QQ requires a security check. Complete it in QQ, then try again.</string>
+	<string name="qq_group_detail_device_read_failed">Couldn’t read the group details from the QQ page. Please try again later.</string>
 </resources>

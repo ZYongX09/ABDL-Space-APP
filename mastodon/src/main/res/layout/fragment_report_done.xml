@@ -40,7 +40,7 @@
 				android:layout_marginTop="-32dp"
 				android:paddingTop="32dp"
 				android:clipToPadding="false">
-				<ImageView
+				<org.joinmastodon.android.ui.views.AvatarImageView
 					android:id="@+id/avatar"
 					android:layout_width="96dp"
 					android:layout_height="96dp"

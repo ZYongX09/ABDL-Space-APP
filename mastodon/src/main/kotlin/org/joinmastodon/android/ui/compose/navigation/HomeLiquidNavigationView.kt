@@ -42,7 +42,7 @@ import org.joinmastodon.android.ui.compose.ui.isInDarkTheme
 import org.joinmastodon.android.ui.glass.coloros.ColorOsFloatingNavigation
 import org.joinmastodon.android.ui.glass.coloros.ColorOsNavigationItem
 import org.joinmastodon.android.ui.glass.coloros.shader.ProvideColorOsShaderCache
-import org.joinmastodon.android.ui.OutlineProviders
+import org.joinmastodon.android.ui.views.CircularAvatarImageView
 import org.joinmastodon.android.ui.views.ItshoverNavigationIconView
 import org.joinmastodon.android.ui.compose.AppState
 import org.joinmastodon.android.ui.compose.LocalAppState
@@ -331,12 +331,10 @@ private fun AvatarIcon(avatarUrl: String?, animationToken: Int, iconSize: Int = 
 	AndroidView(
 		modifier = Modifier.size(iconSize.dp),
 		factory = { context ->
-			ImageView(context).apply {
+			CircularAvatarImageView(context).apply {
 				imageView = this
 				layoutParams = ViewGroup.LayoutParams(V.dp(iconSize.toFloat()), V.dp(iconSize.toFloat()))
 				scaleType = ImageView.ScaleType.CENTER_CROP
-				outlineProvider = OutlineProviders.OVAL
-				clipToOutline = true
 				setImageResource(R.drawable.image_placeholder)
 				if (!avatarUrl.isNullOrEmpty()) {
 					org.joinmastodon.android.ui.utils.NBWImageRequests.load(this, drawable, org.joinmastodon.android.ui.utils.NBWImageRequests.current(UrlImageLoaderRequest(avatarUrl, V.dp(24f), V.dp(24f))))

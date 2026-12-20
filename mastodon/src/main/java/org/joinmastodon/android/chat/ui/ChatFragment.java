@@ -107,7 +107,7 @@ public class ChatFragment extends Fragment implements WindowInsetsAwareFragment 
 			ViewImageLoader.load(new ViewImageLoader.Target() {
 				@Override
 				public void setImageDrawable(Drawable drawable) {
-					peerAvatarView.setImageDrawable(ConversationCell.makeCircular(drawable, V.dp(20)));
+					peerAvatarView.setImageDrawable(drawable);
 				}
 
 				@Override

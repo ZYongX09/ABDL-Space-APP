@@ -18,7 +18,6 @@ import org.joinmastodon.android.R;
 import org.joinmastodon.android.fragments.ProfileFragment;
 import org.joinmastodon.android.model.Account;
 import org.joinmastodon.android.model.Status;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.text.HtmlParser;
 import org.joinmastodon.android.ui.utils.CustomEmojiHelper;
 import org.joinmastodon.android.ui.utils.UiUtils;
@@ -92,8 +91,6 @@ public class CompactHeaderStatusDisplayItem extends StatusDisplayItem{
 			clickableThing=findViewById(R.id.clickable_thing);
 			if(clickableThing!=null)
 				clickableThing.setOnClickListener(this::onAvaClick);
-			avatar.setOutlineProvider(OutlineProviders.roundedRect(8));
-			avatar.setClipToOutline(true);
 		}
 
 		@SuppressLint("SetTextI18n")

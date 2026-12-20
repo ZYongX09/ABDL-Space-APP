@@ -30,12 +30,11 @@
 		android:gravity="center_vertical"
 		android:background="@drawable/bg_link_card_author_chip">
 
-		<ImageView
+		<org.joinmastodon.android.ui.views.AvatarImageView
 			android:id="@+id/author_ava"
 			android:layout_width="16dp"
 			android:layout_height="16dp"
 			android:importantForAccessibility="no"
-			android:foreground="@drawable/fg_link_card_author_chip_ava"
 			tools:src="#0f0"/>
 
 		<TextView

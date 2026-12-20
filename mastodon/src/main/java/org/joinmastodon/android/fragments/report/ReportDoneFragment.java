@@ -21,7 +21,6 @@ import org.joinmastodon.android.fragments.MastodonToolbarFragment;
 import org.joinmastodon.android.model.Account;
 import org.joinmastodon.android.model.Relationship;
 import org.joinmastodon.android.model.ReportReason;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.utils.UiUtils;
 import org.parceler.Parcels;
 
@@ -100,8 +99,6 @@ public class ReportDoneFragment extends MastodonToolbarFragment{
 		if(reason!=ReportReason.PERSONAL){
 			TextView stamp=view.findViewById(R.id.reported_stamp);
 			ImageView ava=view.findViewById(R.id.avatar);
-			ava.setOutlineProvider(OutlineProviders.roundedRect(24));
-			ava.setClipToOutline(true);
 			ViewImageLoader.load(ava, null, new UrlImageLoaderRequest(reportAccount.avatar));
 			stamp.setAlpha(0f);
 			stamp.setTranslationX(V.dp(148));

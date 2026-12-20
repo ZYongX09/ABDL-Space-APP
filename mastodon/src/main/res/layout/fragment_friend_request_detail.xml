@@ -22,12 +22,11 @@
                 android:orientation="horizontal"
                 android:gravity="center_vertical">
 
-                <ImageView
+                <org.joinmastodon.android.ui.views.AvatarImageView
                     android:id="@+id/detail_avatar"
                     android:layout_width="56dp"
                     android:layout_height="56dp"
                     android:scaleType="centerCrop"
-                    android:clipToOutline="true"
                     android:contentDescription="@string/profile_picture" />
 
                 <LinearLayout

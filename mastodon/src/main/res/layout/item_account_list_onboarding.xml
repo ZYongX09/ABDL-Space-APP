@@ -7,13 +7,12 @@
 	android:paddingVertical="8dp"
 	android:clipToPadding="false">
 
-	<ImageView
+	<org.joinmastodon.android.ui.views.AvatarImageView
 		android:id="@+id/avatar"
 		android:layout_width="38dp"
 		android:layout_height="38dp"
 		android:layout_marginEnd="8dp"
 		android:importantForAccessibility="no"
-		android:foreground="@drawable/fg_onboarding_ava"
 		android:padding="1dp"
 		tools:src="#0f0"/>
 

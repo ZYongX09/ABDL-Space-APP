@@ -26,7 +26,6 @@ import org.joinmastodon.android.fragments.FriendRequestReportFragment;
 import org.joinmastodon.android.model.FriendRequest;
 import org.joinmastodon.android.model.FriendRequestField;
 import org.joinmastodon.android.model.Status;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.utils.UiUtils;
 import org.joinmastodon.android.ui.views.FlowLayout;
 
@@ -155,7 +154,6 @@ public class FriendRequestStatusDisplayItem extends StatusDisplayItem{
 
 			avatar.setImageResource(R.drawable.default_avatar);
 			if(fr.user!=null && fr.user.avatar!=null && !fr.user.avatar.isEmpty()){
-				avatar.setOutlineProvider(OutlineProviders.roundedRect(16));
 				ViewImageLoader.loadWithoutAnimation(avatar, null, new UrlImageLoaderRequest(fr.user.avatar, V.dp(64), V.dp(64)));
 			}
 

@@ -28,7 +28,6 @@ import org.joinmastodon.android.fragments.SplashFragment;
 import org.joinmastodon.android.fragments.onboarding.CustomWelcomeFragment;
 import org.joinmastodon.android.ui.ClickableSingleViewRecyclerAdapter;
 import org.joinmastodon.android.ui.M3AlertDialogBuilder;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.utils.UiUtils;
 import org.joinmastodon.android.ui.views.CheckableRelativeLayout;
 
@@ -288,8 +287,6 @@ public class AccountSwitcherSheet extends BottomSheet{
 			radioButton=findViewById(R.id.radiobtn);
 			radioButton.setBackground(new RadioButton(activity).getButtonDrawable());
 			avatar=findViewById(R.id.avatar);
-			avatar.setOutlineProvider(OutlineProviders.roundedRect(OutlineProviders.RADIUS_MEDIUM));
-			avatar.setClipToOutline(true);
 			view=(CheckableRelativeLayout) itemView;
 
 			// MOSHIDON:

@@ -426,8 +426,6 @@ public class ComposeFragment extends MastodonToolbarFragment implements ComposeE
 		selfUsername.setText('@'+self.username+'@'+instanceDomain);
 		if(self.avatar!=null)
 			ViewImageLoader.load(selfAvatar, null, new UrlImageLoaderRequest(self.avatar));
-		selfAvatar.setOutlineProvider(OutlineProviders.roundedRect(12));
-		selfAvatar.setClipToOutline(true);
 		bottomBar=view.findViewById(R.id.bottom_bar);
 
 		mediaBtn=view.findViewById(R.id.btn_media);

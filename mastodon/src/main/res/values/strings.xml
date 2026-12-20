@@ -508,6 +508,8 @@
 	<string name="blocked_user">Blocked %s</string>
 	<string name="mark_all_notifications_read">Mark all as read</string>
 	<string name="settings_display">Display</string>
+	<string name="settings_predictive_back">Predictive back animation</string>
+	<string name="settings_predictive_back_summary">Preview the previous screen as you swipe back in the app.</string>
 	<string name="settings_ios_liquid_navigation">Liquid glass mode</string>
 	<string name="settings_ios_liquid_navigation_summary">Use the floating liquid glass navigation bar on the home screen, with drag-to-open menus and a more immersive glass look</string>
 	<string name="settings_liquid_glass_style">Liquid glass style</string>

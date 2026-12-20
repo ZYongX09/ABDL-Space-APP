@@ -6,7 +6,7 @@ import android.view.ViewGroup;
 
 import org.joinmastodon.android.R;
 import org.joinmastodon.android.model.viewmodel.SettingsAccountListItem;
-import org.joinmastodon.android.ui.OutlineProviders;
+import org.joinmastodon.android.ui.views.AvatarImageView;
 
 import me.grishka.appkit.imageloader.ImageLoaderViewHolder;
 
@@ -14,8 +14,7 @@ public class SettingsAccountListItemViewHolder extends ListItemViewHolder<Settin
 
 	public SettingsAccountListItemViewHolder(Context context, ViewGroup parent){
 		super(context, R.layout.item_generic_list, parent);
-		icon.setOutlineProvider(OutlineProviders.OVAL);
-		icon.setClipToOutline(true);
+		((AvatarImageView)icon).setAvatarClipping(true);
 		icon.setImageTintList(null);
 	}
 

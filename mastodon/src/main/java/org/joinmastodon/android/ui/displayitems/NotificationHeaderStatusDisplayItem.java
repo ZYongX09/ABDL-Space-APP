@@ -20,7 +20,6 @@ import org.joinmastodon.android.fragments.ProfileFragment;
 import org.joinmastodon.android.model.Account;
 import org.joinmastodon.android.model.NotificationType;
 import org.joinmastodon.android.model.viewmodel.NotificationViewModel;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.text.HtmlParser;
 import org.joinmastodon.android.ui.text.LinkSpan;
 import org.joinmastodon.android.ui.text.NonColoredLinkSpan;
@@ -156,8 +155,6 @@ public class NotificationHeaderStatusDisplayItem extends StatusDisplayItem{
 
 			int i=0;
 			for(ImageView avatar:avatars){
-				avatar.setOutlineProvider(OutlineProviders.roundedRect(6));
-				avatar.setClipToOutline(true);
 				avatar.setOnClickListener(this::onAvaClick);
 				avatar.setTag(i);
 				i++;

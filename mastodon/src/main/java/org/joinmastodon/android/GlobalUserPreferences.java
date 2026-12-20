@@ -73,6 +73,8 @@ public class GlobalUserPreferences{
 	public static boolean useSeamlessTransitions=true;
 	private static LiquidGlassStyle liquidGlassStyle=LiquidGlassStyle.HYPEROS;
 	private static final String LIQUID_GLASS_STYLE_CHOICE="liquidGlassStyle";
+	private static boolean usePredictiveBackAnimation=true;
+	private static final String PREDICTIVE_BACK_CHOICE="usePredictiveBackAnimation";
 	private static final String SEAMLESS_CHOICE="useSeamlessTransitions";
 	private static final String SEAMLESS_EXPLICIT_CHOICE="seamlessTransitionsExplicitlyChosen";
 
@@ -87,6 +89,7 @@ public class GlobalUserPreferences{
 
 	public static void load(){
 		SharedPreferences prefs=getPrefs();
+		usePredictiveBackAnimation=prefs.getBoolean(PREDICTIVE_BACK_CHOICE,true);
 		// The old key is also a choice: in particular, never migrate a legacy false to true.
 		// No key means automatic opt-in when the ROM's independent capability gate is supported.
 		useSeamlessTransitions=prefs.getBoolean(SEAMLESS_CHOICE, true);
@@ -208,6 +211,16 @@ public class GlobalUserPreferences{
 		liquidGlassStyle=style;
 		getPrefs().edit().putString(LIQUID_GLASS_STYLE_CHOICE, style.preferenceValue).apply();
 		return true;
+	}
+
+	public static boolean isPredictiveBackAnimationSupported(){ return Build.VERSION.SDK_INT>=Build.VERSION_CODES.UPSIDE_DOWN_CAKE; }
+
+	public static boolean isPredictiveBackAnimationEnabled(){ return isPredictiveBackAnimationSupported() && usePredictiveBackAnimation; }
+
+	public static void setPredictiveBackAnimationEnabled(boolean enabled){
+		if(!isPredictiveBackAnimationSupported()) return;
+		usePredictiveBackAnimation=enabled;
+		getPrefs().edit().putBoolean(PREDICTIVE_BACK_CHOICE,enabled).apply();
 	}
 
 	/** Only a deliberate settings action records a choice. Runtime capability is never a choice. */

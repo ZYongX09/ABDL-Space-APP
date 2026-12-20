@@ -27,7 +27,7 @@
 			android:ellipsize="end"
 			tools:text="in reply to Name"/>
 
-		<ImageView
+		<org.joinmastodon.android.ui.views.AvatarImageView
 			android:id="@+id/ava"
 			android:layout_width="16dp"
 			android:layout_height="16dp"

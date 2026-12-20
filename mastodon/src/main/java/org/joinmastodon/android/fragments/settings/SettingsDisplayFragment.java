@@ -22,6 +22,7 @@ import org.joinmastodon.android.events.StatusDisplaySettingsChangedEvent;
 import org.joinmastodon.android.model.viewmodel.CheckableListItem;
 import org.joinmastodon.android.model.viewmodel.ListItem;
 import org.joinmastodon.android.ui.M3AlertDialogBuilder;
+import org.joinmastodon.android.ui.navigation.StackBackActivity;
 import org.joinmastodon.android.ui.seamless.SharedViewRom;
 import org.joinmastodon.android.ui.adapters.GenericListItemsAdapter;
 import org.joinmastodon.android.ui.viewholders.ListItemViewHolder;
@@ -44,7 +45,7 @@ public class SettingsDisplayFragment extends BaseSettingsFragment<Void>{
 
 	// MOSHIDON:
 	private ListItem<Void> colorItem;
-	private CheckableListItem<Void> trueBlackModeItem, iosLiquidNavigationItem, seamlessTransitionsItem;
+	private CheckableListItem<Void> trueBlackModeItem, iosLiquidNavigationItem, seamlessTransitionsItem, predictiveBackItem;
 	private ListItem<Void> liquidGlassStyleItem;
 	private AccountLocalPreferences lp;
 	private AlertDialog liquidNavigationDialog, liquidGlassStyleDialog;
@@ -91,6 +92,13 @@ public class SettingsDisplayFragment extends BaseSettingsFragment<Void>{
 				false, R.drawable.ic_animation_24px, item->setSeamlessTransitions(!item.checked)));
 		seamlessTransitionsItem.checkedChangeListener=this::setSeamlessTransitions;
 		updateSeamlessTransitions(SharedViewRom.availability());
+		if(GlobalUserPreferences.isPredictiveBackAnimationSupported()){
+			items.add(predictiveBackItem=new CheckableListItem<>(R.string.settings_predictive_back,
+					R.string.settings_predictive_back_summary, CheckableListItem.Style.SWITCH,
+					GlobalUserPreferences.isPredictiveBackAnimationEnabled(), R.drawable.ic_animation_24px,
+					item->setPredictiveBack(!item.checked)));
+			predictiveBackItem.checkedChangeListener=this::setPredictiveBack;
+		}
 		items.add(showCWsItem=new CheckableListItem<>(R.string.settings_show_cws, 0, CheckableListItem.Style.SWITCH, GlobalUserPreferences.showCWs, R.drawable.ic_warning_24px, this::toggleCheckableItem));
 		items.add(hideSensitiveMediaItem=new CheckableListItem<>(R.string.settings_hide_sensitive_media, 0, CheckableListItem.Style.SWITCH, GlobalUserPreferences.hideSensitiveMedia, R.drawable.ic_no_adult_content_24px, this::toggleCheckableItem));
 		items.add(interactionCountsItem=new CheckableListItem<>(R.string.settings_show_interaction_counts, 0, CheckableListItem.Style.SWITCH, GlobalUserPreferences.showInteractionCounts, R.drawable.ic_social_leaderboard_24px, this::toggleCheckableItem));
@@ -110,7 +118,8 @@ public class SettingsDisplayFragment extends BaseSettingsFragment<Void>{
 						super.onBind(item);
 						// The full system-level name must remain readable on narrow/large-text screens.
 						// Do this on every rebind too, without changing other settings rows or hit areas.
-						if(item.titleRes==R.string.settings_seamless_transitions) title.setMaxLines(Integer.MAX_VALUE);
+						if(item.titleRes==R.string.settings_seamless_transitions || item.titleRes==R.string.settings_predictive_back)
+							title.setMaxLines(Integer.MAX_VALUE);
 					}
 				};
 			}
@@ -183,6 +192,17 @@ public class SettingsDisplayFragment extends BaseSettingsFragment<Void>{
 		}
 		GlobalUserPreferences.setSeamlessTransitionsEnabled(enabled);
 		updateSeamlessTransitions(availability);
+	}
+
+	private void setPredictiveBack(boolean enabled){
+		if(predictiveBackItem==null) return;
+		GlobalUserPreferences.setPredictiveBackAnimationEnabled(enabled);
+		predictiveBackItem.checked=GlobalUserPreferences.isPredictiveBackAnimationEnabled();
+		if(getActivity() instanceof StackBackActivity host) host.onPredictiveBackPreferenceChanged();
+		// Also bind the next holder if RecyclerView is between layouts when the row is tapped.
+		int position=data.indexOf(predictiveBackItem);
+		if(position>=0 && itemsAdapter!=null) itemsAdapter.notifyItemChanged(position);
+		rebindItem(predictiveBackItem);
 	}
 
 	private void requestLiquidNavigation(boolean enabled){

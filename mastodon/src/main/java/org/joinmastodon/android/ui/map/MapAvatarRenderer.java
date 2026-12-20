@@ -10,7 +10,6 @@ import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 
-import org.joinmastodon.android.ui.drawables.BlurhashCrossfadeDrawable;
 import android.os.Handler;
 import android.os.Looper;
 

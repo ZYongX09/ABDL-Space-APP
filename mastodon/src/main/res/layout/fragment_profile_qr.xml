@@ -48,11 +48,10 @@
 					android:baselineAligned="false"
 					android:orientation="horizontal">
 
-					<me.grishka.appkit.views.RoundedImageView
+					<org.joinmastodon.android.ui.views.CircularAvatarImageView
 						android:id="@+id/avatar"
 						android:layout_width="20dp"
 						android:layout_height="20dp"
-						app:cornerRadius="10dp"
 						android:importantForAccessibility="no"/>
 
 					<TextView

@@ -446,7 +446,7 @@ public class PhotoViewer implements ZoomPanView.Listener{
 				if(listener.startPhotoViewTransition(index, rect, radius)){
 					RecyclerView rv=(RecyclerView) pager.getChildAt(0);
 					BaseHolder holder=(BaseHolder) rv.findViewHolderForAdapterPosition(index);
-					holder.zoomPanView.animateIn(rect, radius);
+					holder.zoomPanView.animateIn(rect, radius, listener.usesAvatarTransition());
 				}else if(albumDelegate!=null){
 					background.setAlpha(255);
 					uiOverlay.setAlpha(1f);
@@ -1160,7 +1160,7 @@ public class PhotoViewer implements ZoomPanView.Listener{
 		if(listener.startPhotoViewTransition(index, rect, radius)){
 			RecyclerView rv=(RecyclerView) pager.getChildAt(0);
 			BaseHolder holder=(BaseHolder) rv.findViewHolderForAdapterPosition(index);
-			holder.zoomPanView.animateOut(rect, radius, velocityY);
+			holder.zoomPanView.animateOut(rect, radius, velocityY, listener.usesAvatarTransition());
 		}else{
 			windowView.animate()
 					.alpha(0)
@@ -1922,6 +1922,7 @@ public class PhotoViewer implements ZoomPanView.Listener{
 	}
 
 	public interface Listener{
+		default boolean usesAvatarTransition(){ return false; }
 		void setPhotoViewVisibility(int index, boolean visible);
 
 		/**

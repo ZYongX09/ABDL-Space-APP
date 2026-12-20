@@ -1,11 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 	<string name="qq_group_detail_removed">此群聊疑似已被封禁</string>
-	<string name="qq_group_detail_unavailable">QQ 群页面暂不可用，请稍后重试。</string>
+	<string name="qq_group_detail_unavailable">暂时无法从 ABDL Space 获取该群的邀请链接，请稍后重试。</string>
+	<string name="qq_group_detail_invalid_invite">ABDL Space 返回的群邀请信息无效，请稍后重试。</string>
+	<string name="qq_group_detail_invite_changed">群邀请链接已更新，请重试以读取最新资料。</string>
+	<string name="qq_group_detail_interrupted">群资料读取已中断，点按「重试」重新加载。</string>
 	<string name="qq_group_detail_retry">重试</string>
 	<string name="qq_group_detail_back">返回</string>
 	<string name="qq_group_detail_open_qq">打开 QQ</string>
 	<string name="qq_group_detail_qq_missing">未安装 QQ</string>
 	<string name="qq_group_detail_qq_failed">无法打开 QQ</string>
 	<string name="qq_group_detail_account_unavailable">当前账号不可用，请返回后重试。</string>
+	<string name="qq_group_detail_apply">申请加群</string>
+	<string name="qq_group_detail_count_unknown">人数暂未获取</string>
+	<string name="qq_group_detail_members">%1$d人</string>
+	<string name="qq_group_detail_copy">复制</string>
+	<string name="qq_group_detail_qr">群二维码</string>
+	<string name="qq_group_detail_created">建群时间：%1$s</string>
+	<string name="qq_group_detail_distribution">成员分布</string>
+	<string name="qq_group_detail_gender">性别</string>
+	<string name="qq_group_detail_region">地区</string>
+	<string name="qq_group_detail_age">年龄</string>
+	<string name="qq_group_detail_assets">群资产</string>
+	<string name="qq_group_detail_files">群文件</string>
+	<string name="qq_group_detail_albums">群相册</string>
+	<string name="qq_group_detail_highlights">群精华</string>
+	<string name="qq_group_detail_asset_prompt">请在 QQ 群内查看「%1$s」。是否打开该群的 QQ 群名片？</string>
+	<string name="qq_group_detail_verification_required">QQ 要求安全验证，请在 QQ 中正常完成验证后再试。</string>
+	<string name="qq_group_detail_device_read_failed">未能从 QQ 官方页面读取该群资料，请稍后重试。</string>
 </resources>

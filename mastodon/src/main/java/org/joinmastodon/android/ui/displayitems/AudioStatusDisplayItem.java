@@ -94,8 +94,6 @@ public class AudioStatusDisplayItem extends StatusDisplayItem{
 			forwardBtn.setOnClickListener(this::onSeekButtonClick);
 			rewindBtn.setOnClickListener(this::onSeekButtonClick);
 
-			image.setOutlineProvider(OutlineProviders.OVAL);
-			image.setClipToOutline(true);
 			content.setBackground(bgDrawable=new AudioAttachmentBackgroundDrawable());
 			content.setOutlineProvider(OutlineProviders.roundedRect(8));
 			content.setClipToOutline(true);

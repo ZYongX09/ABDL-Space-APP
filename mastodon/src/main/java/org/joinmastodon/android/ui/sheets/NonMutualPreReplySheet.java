@@ -14,9 +14,10 @@ import android.widget.TextView;
 import org.joinmastodon.android.GlobalUserPreferences;
 import org.joinmastodon.android.R;
 import org.joinmastodon.android.model.Account;
-import org.joinmastodon.android.ui.OutlineProviders;
+import org.joinmastodon.android.ui.drawables.AvatarBorderDrawable;
 import org.joinmastodon.android.ui.text.HtmlParser;
 import org.joinmastodon.android.ui.utils.UiUtils;
+import org.joinmastodon.android.ui.views.AvatarImageView;
 
 import androidx.annotation.NonNull;
 import me.grishka.appkit.imageloader.ViewImageLoader;
@@ -38,12 +39,10 @@ public class NonMutualPreReplySheet extends PreReplySheet{
 		userInfo.setBackgroundResource(R.drawable.bg_user_info);
 		UiUtils.setAllPaddings(userInfo, 12);
 
-		ImageView ava=new ImageView(context);
+		ImageView ava=new AvatarImageView(context);
 		ava.setScaleType(ImageView.ScaleType.CENTER_CROP);
 		ava.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-		ava.setOutlineProvider(OutlineProviders.roundedRect(12));
-		ava.setClipToOutline(true);
-		ava.setForeground(context.getResources().getDrawable(R.drawable.fg_user_info_ava, context.getTheme()));
+		ava.setForeground(new AvatarBorderDrawable(UiUtils.getThemeColor(context,R.attr.colorM3OutlineVariant),V.dp(1)));
 		userInfo.addView(ava, UiUtils.makeLayoutParams(56, 56, 0, 0, 12, 0));
 		ViewImageLoader.loadWithoutAnimation(ava, context.getResources().getDrawable(R.drawable.image_placeholder), new UrlImageLoaderRequest(account.avatarStatic, V.dp(56), V.dp(56)));
 

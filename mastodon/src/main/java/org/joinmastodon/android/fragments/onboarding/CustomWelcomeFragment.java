@@ -26,6 +26,7 @@ import org.joinmastodon.android.model.Instance;
 import org.joinmastodon.android.model.catalog.CatalogInstance;
 import org.joinmastodon.android.ui.BetterItemAnimator;
 import org.joinmastodon.android.ui.utils.UiUtils;
+import org.joinmastodon.android.ui.views.AvatarImageView;
 
 import java.util.ArrayList;
 import java.util.Objects;
@@ -212,7 +213,9 @@ public class CustomWelcomeFragment extends InstanceCatalogFragment {
 		// FIXME: make a custom header
 		((TextView) headerView.findViewById(R.id.time_and_username)).setText(R.string.mo_app_username);
 		((TextView) headerView.findViewById(R.id.name)).setText(R.string.mo_app_name);
-		((ImageView) headerView.findViewById(R.id.avatar)).setImageDrawable(getActivity().getDrawable(R.mipmap.ic_launcher));
+		AvatarImageView launcher=headerView.findViewById(R.id.avatar);
+		launcher.setAvatarClipping(false);
+		launcher.setImageDrawable(getActivity().getDrawable(R.mipmap.ic_launcher));
 		((FragmentStackActivity) getActivity()).invalidateSystemBarColors(this);
 
 		searchEdit.addTextChangedListener(new TextWatcher(){

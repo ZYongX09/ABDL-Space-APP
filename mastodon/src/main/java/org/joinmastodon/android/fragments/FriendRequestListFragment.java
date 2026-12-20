@@ -49,7 +49,6 @@ import me.grishka.appkit.imageloader.ViewImageLoader;
 import me.grishka.appkit.imageloader.requests.UrlImageLoaderRequest;
 import me.grishka.appkit.utils.V;
 import me.grishka.appkit.views.FragmentRootLinearLayout;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.views.FlowLayout;
 import org.joinmastodon.android.ui.utils.UiUtils;
 
@@ -609,7 +608,6 @@ import static org.joinmastodon.android.ui.compose.navigation.FriendUniverseToolb
 				// 头像
 				avatar.setImageResource(R.drawable.image_placeholder);
 				if (item.user != null && item.user.avatar != null) {
-					avatar.setOutlineProvider(OutlineProviders.roundedRect(16));
 					ViewImageLoader.loadWithoutAnimation(avatar, null, new UrlImageLoaderRequest(item.user.avatar, V.dp(64), V.dp(64)));
 				}
 

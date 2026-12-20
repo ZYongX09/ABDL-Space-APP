@@ -15,6 +15,7 @@ import androidx.annotation.Nullable;
 public class SingleImagePhotoViewerListener implements PhotoViewer.Listener{
 	private final View sourceView, transformView;
 	private final int[] cornerRadius;
+	private final boolean avatarTransition;
 	private final Runnable onDismissed;
 	private final Fragment parentFragment;
 	private final Supplier<Drawable> currentDrawableSupplier;
@@ -23,9 +24,18 @@ public class SingleImagePhotoViewerListener implements PhotoViewer.Listener{
 	private float origAlpha;
 
 	public SingleImagePhotoViewerListener(View sourceView, View transformView, int[] cornerRadius, Fragment parentFragment, Runnable onDismissed, Supplier<Drawable> currentDrawableSupplier, Runnable onStart, Runnable onEnd){
+		this(sourceView, transformView, cornerRadius, parentFragment, onDismissed, currentDrawableSupplier, onStart, onEnd, false);
+	}
+
+	public static SingleImagePhotoViewerListener forAvatar(View sourceView, View transformView, Fragment parentFragment, Runnable onDismissed, @Nullable Supplier<Drawable> currentDrawableSupplier){
+		return new SingleImagePhotoViewerListener(sourceView, transformView, null, parentFragment, onDismissed, currentDrawableSupplier, null, null, true);
+	}
+
+	private SingleImagePhotoViewerListener(View sourceView, View transformView, int[] cornerRadius, Fragment parentFragment, Runnable onDismissed, Supplier<Drawable> currentDrawableSupplier, Runnable onStart, Runnable onEnd, boolean avatarTransition){
 		this.sourceView=sourceView;
 		this.transformView=transformView;
 		this.cornerRadius=cornerRadius;
+		this.avatarTransition=avatarTransition;
 		this.onDismissed=onDismissed;
 		this.parentFragment=parentFragment;
 		this.currentDrawableSupplier=currentDrawableSupplier;
@@ -34,6 +44,8 @@ public class SingleImagePhotoViewerListener implements PhotoViewer.Listener{
 		if(cornerRadius!=null && cornerRadius.length!=4)
 			throw new IllegalArgumentException("Corner radius must be null or have length of 4");
 	}
+
+	@Override public boolean usesAvatarTransition(){ return avatarTransition; }
 
 	@Override
 	public void setPhotoViewVisibility(int index, boolean visible){
@@ -72,7 +84,7 @@ public class SingleImagePhotoViewerListener implements PhotoViewer.Listener{
 	@Nullable
 	@Override
 	public Drawable getPhotoViewCurrentDrawable(int index){
-		return currentDrawableSupplier.get();
+		return currentDrawableSupplier==null ? null : currentDrawableSupplier.get();
 	}
 
 	@Override

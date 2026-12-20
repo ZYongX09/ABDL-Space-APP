@@ -5,7 +5,7 @@
 	android:layout_height="wrap_content"
 	android:paddingHorizontal="16dp">
 	
-	<ImageView
+	<org.joinmastodon.android.ui.views.AvatarImageView
 		android:id="@+id/ava"
 		android:layout_width="32dp"
 		android:layout_height="32dp"

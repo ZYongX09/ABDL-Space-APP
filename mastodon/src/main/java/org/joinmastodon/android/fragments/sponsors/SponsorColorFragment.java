@@ -38,8 +38,8 @@ import org.joinmastodon.android.model.sponsors.SponsorModels.Me;
 import org.joinmastodon.android.sponsors.SponsorContrast;
 import org.joinmastodon.android.sponsors.SponsorRefresh;
 import org.joinmastodon.android.sponsors.SponsorUi;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.utils.UiUtils;
+import org.joinmastodon.android.ui.views.CircularAvatarImageView;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -264,7 +264,7 @@ public class SponsorColorFragment extends MastodonToolbarFragment{
 		int previewSurface=UiUtils.isDarkTheme() ? UiUtils.alphaBlendColors(gradient[1], Color.WHITE, .04f) : Color.WHITE;
 		preview.setBackground(SponsorUi.rounded(previewSurface, 16));
 		LinearLayout row=new LinearLayout(getActivity()); row.setGravity(android.view.Gravity.CENTER_VERTICAL); preview.addView(row, new LinearLayout.LayoutParams(-1, -2));
-		ImageView avatar=new ImageView(getActivity()); avatar.setImageResource(R.drawable.default_avatar); avatar.setScaleType(ImageView.ScaleType.CENTER_CROP); avatar.setOutlineProvider(OutlineProviders.OVAL); avatar.setClipToOutline(true);
+		ImageView avatar=new CircularAvatarImageView(getActivity()); avatar.setImageResource(R.drawable.default_avatar); avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
 		row.addView(avatar, new LinearLayout.LayoutParams(V.dp(48), V.dp(48)));
 		if(session!=null && session.self!=null && !TextUtils.isEmpty(session.self.avatarStatic)) ViewImageLoader.loadWithoutAnimation(avatar, avatar.getDrawable(), new UrlImageLoaderRequest(GlobalUserPreferences.playGifs ? session.self.avatar : session.self.avatarStatic, V.dp(48), V.dp(48)));
 		LinearLayout user=new LinearLayout(getActivity()); user.setOrientation(LinearLayout.VERTICAL); user.setPadding(V.dp(12), 0, 0, 0); row.addView(user, new LinearLayout.LayoutParams(0, -2, 1));

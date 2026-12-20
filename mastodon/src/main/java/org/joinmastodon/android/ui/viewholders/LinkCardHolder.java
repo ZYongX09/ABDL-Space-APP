@@ -17,6 +17,7 @@ import org.joinmastodon.android.fragments.ProfileFragment;
 import org.joinmastodon.android.model.Card;
 import org.joinmastodon.android.model.viewmodel.CardViewModel;
 import org.joinmastodon.android.ui.OutlineProviders;
+import org.joinmastodon.android.ui.drawables.AvatarBorderDrawable;
 import org.joinmastodon.android.ui.displayitems.StatusDisplayItem;
 import org.joinmastodon.android.ui.drawables.BlurhashCrossfadeDrawable;
 import org.joinmastodon.android.ui.text.HtmlParser;
@@ -68,8 +69,7 @@ public class LinkCardHolder<T extends LinkCardHolder.LinkCardProvider> extends S
 			photo.setOutlineProvider(OutlineProviders.topRoundedRect(7));
 		}
 		photo.setClipToOutline(true);
-		authorAva.setOutlineProvider(OutlineProviders.roundedRect(3));
-		authorAva.setClipToOutline(true);
+		authorAva.setForeground(new AvatarBorderDrawable(UiUtils.getThemeColor(context,R.attr.colorM3OutlineVariant),Math.max(1,V.dp(.5f))));
 		authorChip.setOnClickListener(this::onAuthorChipClick);
 
 		logoIcon=context.getResources().getDrawable(R.drawable.ic_ntf_logo, context.getTheme()).mutate();

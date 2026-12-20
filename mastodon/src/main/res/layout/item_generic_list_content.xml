@@ -2,7 +2,7 @@
 <merge xmlns:android="http://schemas.android.com/apk/res/android"
 	xmlns:tools="http://schemas.android.com/tools"
 	tools:showIn="@layout/item_generic_list">
-	<ImageView
+	<org.joinmastodon.android.ui.views.CircularAvatarImageView
 		android:id="@+id/icon"
 		android:layout_width="24dp"
 		android:layout_height="24dp"

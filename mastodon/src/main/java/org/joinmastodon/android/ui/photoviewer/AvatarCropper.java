@@ -30,9 +30,9 @@ import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
 
 import org.joinmastodon.android.GlobalUserPreferences;
-import org.joinmastodon.android.MastodonApp;
 import org.joinmastodon.android.R;
 import org.joinmastodon.android.api.MastodonAPIController;
+import org.joinmastodon.android.ui.glass.coloros.shape.AvatarSuperellipse;
 import org.joinmastodon.android.ui.utils.UiUtils;
 import org.joinmastodon.android.ui.views.WindowRootFrameLayout;
 
@@ -287,7 +287,7 @@ public class AvatarCropper implements ZoomPanView.Listener{
 				int[] radius=new int[4];
 				Rect rect=new Rect();
 				if(listener.startPhotoViewTransition(0, rect, radius)){
-					zoomPanView.animateOut(rect, radius, 0);
+					zoomPanView.animateOut(rect, radius, 0, listener.usesAvatarTransition());
 				}else{
 					windowView.animate()
 							.alpha(0)
@@ -303,8 +303,8 @@ public class AvatarCropper implements ZoomPanView.Listener{
 	}
 
 	private static class OverlayDrawable extends Drawable{
-		private Path path=new Path(), tmpPath=new Path();
-		private Paint overlayPaint=new Paint(Paint.ANTI_ALIAS_FLAG), strokePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+		private final Path maskPath=new Path(), cutoutPath=new Path(), strokePath=new Path();
+		private final Paint overlayPaint=new Paint(Paint.ANTI_ALIAS_FLAG), strokePaint=new Paint(Paint.ANTI_ALIAS_FLAG);
 
 		public OverlayDrawable(){
 			overlayPaint.setColor(0xb3000000);
@@ -316,14 +316,8 @@ public class AvatarCropper implements ZoomPanView.Listener{
 
 		@Override
 		public void draw(@NonNull Canvas canvas){
-			canvas.drawPath(path, overlayPaint);
-
-			Rect bounds=getBounds();
-			float size=V.dp(192)-strokePaint.getStrokeWidth();
-			float x=bounds.centerX()-size/2;
-			float y=bounds.centerY()-size/2;
-			float radius=V.dp(40)-strokePaint.getStrokeWidth()/2f;
-			canvas.drawRoundRect(x, y, x+size, y+size, radius, radius, strokePaint);
+			canvas.drawPath(maskPath, overlayPaint);
+			canvas.drawPath(strokePath, strokePaint);
 		}
 
 		@Override
@@ -343,14 +337,14 @@ public class AvatarCropper implements ZoomPanView.Listener{
 
 		@Override
 		protected void onBoundsChange(@NonNull Rect bounds){
-			path.rewind();
-			path.addRect(bounds.left, bounds.top, bounds.right, bounds.bottom, Path.Direction.CW);
-			tmpPath.rewind();
-			int size=V.dp(192);
-			int x=bounds.centerX()-size/2;
-			int y=bounds.centerY()-size/2;
-			tmpPath.addRoundRect(x, y, x+size, y+size, V.dp(40), V.dp(40), Path.Direction.CW);
-			path.op(tmpPath, Path.Op.DIFFERENCE);
+			maskPath.rewind();
+			maskPath.addRect(bounds.left, bounds.top, bounds.right, bounds.bottom, Path.Direction.CW);
+			float size=V.dp(192);
+			float x=bounds.exactCenterX()-size/2f, y=bounds.exactCenterY()-size/2f;
+			float inset=strokePaint.getStrokeWidth()/2f;
+			AvatarSuperellipse.setPath(cutoutPath, x, y, x+size, y+size);
+			maskPath.op(cutoutPath, Path.Op.DIFFERENCE);
+			AvatarSuperellipse.setPath(strokePath, x+inset, y+inset, x+size-inset, y+size-inset);
 		}
 	}
 

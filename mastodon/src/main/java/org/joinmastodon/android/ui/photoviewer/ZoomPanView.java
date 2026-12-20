@@ -16,6 +16,8 @@ import android.view.ViewConfiguration;
 import android.widget.FrameLayout;
 import android.widget.OverScroller;
 
+import org.joinmastodon.android.ui.glass.coloros.shape.AvatarSuperellipse;
+
 import java.util.ArrayList;
 
 import androidx.dynamicanimation.animation.DynamicAnimation;
@@ -58,7 +60,8 @@ public class ZoomPanView extends FrameLayout implements ScaleGestureDetector.OnS
 	private float backgroundAlphaForTransition=1f;
 	private boolean forceUpdateLayout;
 	private float[] transitionCornerRadius;
-	private Path transitionClipPath=new Path();
+	private boolean avatarTransition;
+	private final Path transitionClipPath=new Path();
 	private float[] tmpFloatArray=new float[8];
 
 	private static final String TAG="ZoomPanView";
@@ -164,7 +167,14 @@ public class ZoomPanView extends FrameLayout implements ScaleGestureDetector.OnS
 			child.getMatrix().mapRect(tmpRect2);
 			tmpRect2.offset(child.getLeft(), child.getTop());
 			canvas.save();
-			if(transitionCornerRadius!=null){
+			if(avatarTransition){
+				AvatarSuperellipse.setPath(transitionClipPath,
+						interpolate(tmpRect2.left, tmpRect.left, cropAnimationValue),
+						interpolate(tmpRect2.top, tmpRect.top, cropAnimationValue),
+						interpolate(tmpRect2.right, tmpRect.right, cropAnimationValue),
+						interpolate(tmpRect2.bottom, tmpRect.bottom, cropAnimationValue),cropAnimationValue);
+				canvas.clipPath(transitionClipPath);
+			}else if(transitionCornerRadius!=null){
 				float radiusScale=child.getScaleX();
 				tmpFloatArray[0]=tmpFloatArray[1]=transitionCornerRadius[0]*radiusScale*(1f-cropAnimationValue);
 				tmpFloatArray[2]=tmpFloatArray[3]=transitionCornerRadius[1]*radiusScale*(1f-cropAnimationValue);
@@ -236,6 +246,11 @@ public class ZoomPanView extends FrameLayout implements ScaleGestureDetector.OnS
 	}
 
 	public void animateIn(Rect rect, int[] cornerRadius){
+		animateIn(rect,cornerRadius,false);
+	}
+
+	public void animateIn(Rect rect, int[] cornerRadius, boolean avatarTransition){
+		this.avatarTransition=avatarTransition;
 		int[] loc={0, 0};
 		getLocationOnScreen(loc);
 		int centerX=loc[0]+getWidth()/2;
@@ -270,6 +285,11 @@ public class ZoomPanView extends FrameLayout implements ScaleGestureDetector.OnS
 	}
 
 	public void animateOut(Rect rect, int[] cornerRadius, float velocityY){
+		animateOut(rect,cornerRadius,velocityY,false);
+	}
+
+	public void animateOut(Rect rect, int[] cornerRadius, float velocityY, boolean avatarTransition){
+		this.avatarTransition=avatarTransition;
 		int[] loc={0, 0};
 		getLocationOnScreen(loc);
 		int centerX=loc[0]+getWidth()/2;

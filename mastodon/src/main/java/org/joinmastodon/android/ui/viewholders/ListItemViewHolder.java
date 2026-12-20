@@ -12,6 +12,7 @@ import android.widget.TextView;
 import org.joinmastodon.android.R;
 import org.joinmastodon.android.model.viewmodel.ListItem;
 import org.joinmastodon.android.ui.utils.UiUtils;
+import org.joinmastodon.android.ui.views.AvatarImageView;
 
 import me.grishka.appkit.utils.BindableViewHolder;
 import me.grishka.appkit.utils.V;
@@ -29,6 +30,7 @@ public abstract class ListItemViewHolder<T extends ListItem<?>> extends Bindable
 		title=findViewById(R.id.title);
 		subtitle=findViewById(R.id.subtitle);
 		icon=findViewById(R.id.icon);
+		if(icon instanceof AvatarImageView image) image.setAvatarClipping(false);
 		view=itemView instanceof LinearLayout ll ? ll : null;
 		defaultIconTint=icon==null ? null : icon.getImageTintList();
 	}

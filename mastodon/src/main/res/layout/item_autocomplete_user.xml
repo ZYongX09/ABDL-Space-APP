@@ -9,7 +9,7 @@
 	android:paddingEnd="12dp"
 	android:background="@drawable/bg_filter_chip">
 
-	<ImageView
+	<org.joinmastodon.android.ui.views.CircularAvatarImageView
 		android:id="@+id/photo"
 		android:layout_width="24dp"
 		android:layout_height="24dp"

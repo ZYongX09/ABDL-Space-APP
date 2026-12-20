@@ -50,7 +50,6 @@ import org.joinmastodon.android.ui.glass.hyperos.NativeGlassBackdrop;
 import org.joinmastodon.android.ui.sheets.LocationPermissionSheet;
 import org.joinmastodon.android.ui.utils.LocationUtils;
 import org.joinmastodon.android.ui.utils.OemUtils;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.compose.navigation.HomeLiquidNavigationController;
 import org.joinmastodon.android.ui.compose.navigation.HomeLiquidToolbarController;
 import org.joinmastodon.android.ui.compose.navigation.HomeToolbarComposeMenuItem;
@@ -941,8 +940,6 @@ public class HomeFragment extends AppKitFragment implements AssistContentProvide
 			tabBar.setListeners(this::onTabSelected, this::onTabLongClick);
 			tabBarWrap=navigationHost.findViewById(R.id.tabbar_wrap);
 			tabBarAvatar=tabBar.findViewById(R.id.tab_profile_ava);
-			tabBarAvatar.setOutlineProvider(OutlineProviders.OVAL);
-			tabBarAvatar.setClipToOutline(true);
 			ViewImageLoader.loadWithoutAnimation(tabBarAvatar, null, new UrlImageLoaderRequest(self.avatar, V.dp(24), V.dp(24)));
 			notificationsBadge=tabBar.findViewById(R.id.notifications_badge);
 			diaperNewFeatureBadge=tabBar.findViewById(R.id.diaper_new_feature_badge);

@@ -2,23 +2,21 @@ package org.joinmastodon.android.ui.views;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.util.AttributeSet;
-import android.view.View;
-import android.view.ViewOutlineProvider;
 import android.widget.ImageView;
 
+import org.joinmastodon.android.ui.glass.coloros.shape.AvatarSuperellipse;
 import org.joinmastodon.android.ui.utils.UiUtils;
 
 import me.grishka.appkit.utils.CustomViewHelper;
 
 public class FamiliarFollowersImageView extends ImageView implements CustomViewHelper{
-	private Paint clearPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
-	private Path path=new Path(), rectPath=new Path();
+	private final Paint clearPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+	private final Path avatarPath=new Path(), overlapPath=new Path();
 
 	public FamiliarFollowersImageView(Context context){
 		this(context, null);
@@ -31,29 +29,28 @@ public class FamiliarFollowersImageView extends ImageView implements CustomViewH
 	public FamiliarFollowersImageView(Context context, AttributeSet attrs, int defStyle){
 		super(context, attrs, defStyle);
 		UiUtils.setAllPaddings(this, 2);
-		setOutlineProvider(new ViewOutlineProvider(){
-			@Override
-			public void getOutline(View view, Outline outline){
-				outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), getResources().getDisplayMetrics().density*8.5f);
-			}
-		});
-		setClipToOutline(true);
 		clearPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
 	}
 
 	@Override
+	protected void onSizeChanged(int w, int h, int oldw, int oldh){
+		super.onSizeChanged(w, h, oldw, oldh);
+		float inset=dp(2);
+		AvatarSuperellipse.setPath(avatarPath, inset, inset, w-inset, h-inset);
+		AvatarSuperellipse.setPath(overlapPath, 0, 0, w, h);
+		// Clear the overlap on the parent's hardware layer, but leave its pixels outside the outer silhouette.
+		overlapPath.op(avatarPath, Path.Op.DIFFERENCE);
+	}
+
+	@Override
 	protected void onDraw(Canvas canvas){
-		float offset=dp(2);
-		float radius=dp(6);
-		rectPath.rewind();
-		rectPath.addRoundRect(offset, offset, getWidth()-offset, getHeight()-offset, radius, radius, Path.Direction.CW);
-		canvas.save();
-		canvas.clipPath(rectPath); // Unless I do this, the corner pixels still end up dirty
-		super.onDraw(canvas);
-		canvas.restore();
-		path.rewind();
-		path.addRect(0, 0, getWidth(), getHeight(), Path.Direction.CW);
-		path.op(rectPath, Path.Op.DIFFERENCE);
-		canvas.drawPath(path, clearPaint);
+		int save=canvas.save();
+		try{
+			canvas.clipPath(avatarPath);
+			super.onDraw(canvas);
+		}finally{
+			canvas.restoreToCount(save);
+		}
+		canvas.drawPath(overlapPath, clearPaint);
 	}
 }

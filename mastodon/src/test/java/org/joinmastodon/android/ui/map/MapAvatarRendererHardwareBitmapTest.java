@@ -46,9 +46,30 @@ public class MapAvatarRendererHardwareBitmapTest{
 		Bitmap rendered=renderer.draw(null,"?");
 		try{
 			assertEquals(Bitmap.Config.ARGB_8888,rendered.getConfig());
-			// Center pixel stays the purple circle (glyph is centered but anti-aliased); bounds hold.
 			assertEquals(48,Math.min(rendered.getWidth(),rendered.getHeight()));
+			assertEquals(0xff6657cd,rendered.getPixel(10,10));
+			assertEquals(0xffffffff,rendered.getPixel(8,8));
+			assertEquals(0,rendered.getPixel(6,6));
+			assertEquals(0,rendered.getPixel(1,1));
 		}finally{ rendered.recycle(); renderer.clear(); }
+	}
+
+	@Test public void borderAndPhotoKeepTheirCircularMaskAndRestoreSourceBounds(){
+		Context context=RuntimeEnvironment.getApplication();
+		MapAvatarRenderer renderer=new MapAvatarRenderer(context);
+		var avatar=new android.graphics.drawable.ColorDrawable(0xff229966);
+		avatar.setBounds(4,5,16,17);
+		Bitmap result=renderer.draw(avatar,"A");
+		try{
+			assertEquals(new android.graphics.Rect(4,5,16,17),avatar.getBounds());
+			int center=result.getWidth()/2;
+			assertEquals(0xffffffff,result.getPixel(2,center));
+			assertEquals(0xff229966,result.getPixel(center,center));
+			assertEquals(0,result.getPixel(1,1));
+			assertEquals(0xff229966,result.getPixel(10,10));
+			assertEquals(0xffffffff,result.getPixel(8,8));
+			assertEquals(0,result.getPixel(6,6));
+		}finally{ result.recycle(); renderer.clear(); }
 	}
 
 	@Test public void hardwareDetectionContractMatchesDeviceCrashCondition(){

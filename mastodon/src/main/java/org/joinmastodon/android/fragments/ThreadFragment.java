@@ -525,8 +525,6 @@ public class ThreadFragment extends StatusListFragment implements AssistContentP
 		}else{
 			replyButtonText.setText(getString(R.string.reply_to_user, mainStatus.account.displayName));
 		}
-		replyButtonAva.setOutlineProvider(OutlineProviders.OVAL);
-		replyButtonAva.setClipToOutline(true);
 		replyButton.setOnClickListener(v->openReply());
 		Account self=AccountSessionManager.get(accountID).self;
 		if(!TextUtils.isEmpty(self.avatar)){

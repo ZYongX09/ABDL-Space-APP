@@ -30,7 +30,7 @@ import org.joinmastodon.android.fragments.report.ReportReasonChoiceFragment;
 import org.joinmastodon.android.model.Account;
 import org.joinmastodon.android.model.Relationship;
 import org.joinmastodon.android.model.viewmodel.AccountViewModel;
-import org.joinmastodon.android.ui.OutlineProviders;
+import org.joinmastodon.android.ui.drawables.AvatarBorderDrawable;
 import org.joinmastodon.android.ui.utils.UiUtils;
 import org.joinmastodon.android.ui.views.CheckableRelativeLayout;
 import org.joinmastodon.android.ui.views.ProgressBarButton;
@@ -47,6 +47,7 @@ import me.grishka.appkit.api.Callback;
 import me.grishka.appkit.api.ErrorResponse;
 import me.grishka.appkit.imageloader.ImageLoaderViewHolder;
 import me.grishka.appkit.utils.BindableViewHolder;
+import me.grishka.appkit.utils.V;
 import me.grishka.appkit.views.UsableRecyclerView;
 
 public class AccountViewHolder extends BindableViewHolder<AccountViewModel> implements ImageLoaderViewHolder, UsableRecyclerView.Clickable, UsableRecyclerView.LongClickable{
@@ -86,6 +87,8 @@ public class AccountViewHolder extends BindableViewHolder<AccountViewModel> impl
 		name=findViewById(R.id.name);
 		username=findViewById(R.id.username);
 		avatar=findViewById(R.id.avatar);
+		if(layout==R.layout.item_account_list_onboarding)
+			avatar.setForeground(new AvatarBorderDrawable(UiUtils.getThemeColor(avatar.getContext(),R.attr.colorM3OutlineVariant),V.dp(1)));
 		button=findViewById(R.id.button);
 		menuAnchor=findViewById(R.id.menu_anchor);
 		followers=findViewById(R.id.followers_count);
@@ -94,9 +97,6 @@ public class AccountViewHolder extends BindableViewHolder<AccountViewModel> impl
 		checkbox=findViewById(R.id.checkbox);
 		actionProgress=findViewById(R.id.action_progress);
 		menuButton=findViewById(R.id.options_btn);
-
-		avatar.setOutlineProvider(OutlineProviders.roundedRect(10));
-		avatar.setClipToOutline(true);
 
 		button.setOnClickListener(this::onButtonClick);
 

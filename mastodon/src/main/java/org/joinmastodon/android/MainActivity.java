@@ -47,6 +47,7 @@ import org.joinmastodon.android.fragments.onboarding.CustomWelcomeFragment;
 import org.joinmastodon.android.fragments.qqgroups.QQGroupPublishFragment;
 import org.joinmastodon.android.fragments.settings.ComposeAboutActivity;
 import org.joinmastodon.android.fragments.settings.OpenSourceLicensesFragment;
+import org.joinmastodon.android.fragments.settings.SettingsBackPreview;
 import org.joinmastodon.android.model.Account;
 import org.joinmastodon.android.model.Notification;
 import org.joinmastodon.android.model.ServiceNotice;
@@ -164,8 +165,9 @@ public class MainActivity extends StackBackActivity implements LifecycleOwner, V
 	}
 
 	@Override protected BooleanSupplier previewPermission(Fragment outgoing,Fragment underneath){
-		// Only known full-page views: do not draw WebView, map surfaces, verification or draft UI as a preview.
-		if(!(underneath instanceof HomeFragment || underneath instanceof ThreadFragment || underneath instanceof ProfileFragment)) return ()->false;
+		// A settings parent participates only on audited settings-to-settings routes.
+		if(!(underneath instanceof HomeFragment || underneath instanceof ThreadFragment || underneath instanceof ProfileFragment)
+				&& !SettingsBackPreview.allows(outgoing,underneath)) return ()->false;
 		if(underneath instanceof HomeFragment home && !home.canPreviewBackDestination()) return ()->false;
 		AccountSession session=AccountSessionManager.getInstance().getLastActiveAccount();
 		if(session==null || !session.activated || !fragmentMatchesPreviewAccount(outgoing,session) || !fragmentMatchesPreviewAccount(underneath,session)) return ()->false;

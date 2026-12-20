@@ -5,21 +5,30 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
+import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.Proxy;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.LongPredicate;
 import java.util.regex.Pattern;
 
 import okhttp3.Call;
@@ -41,7 +50,10 @@ public final class QQGroupSource{
 	private static final Pattern URL_IN_TEXT=Pattern.compile("https://[^\\p{Z}\\u0009-\\u000d\\u0085<>\"'，。；！？【】（）《》、]+",Pattern.CASE_INSENSITIVE);
 	private static final Set<String> SHARE_KEYS=Set.of("ac","authKey","busi_data","data","svctype","tempid");
 	private static final Set<String> BLOCK_WORDS=Set.of("该群聊已被封禁","该群已被封禁","此群聊已被封禁","群聊已被封禁");
-	private static final String PAGE="#__nuxt .group-v2 .group-base-info ";
+	private static final String CARD="#__nuxt .group-v2 .group-base-info", PAGE=CARD+" ";
+	private static final Pattern MEMBER_SUFFIX=Pattern.compile("(?:群成员|成员|人)\\z");
+	private static final Pattern MEMBER_PLAIN=Pattern.compile("[0-9０-９]{1,7}");
+	private static final Pattern MEMBER_GROUPED=Pattern.compile("[0-9０-９]{1,3}([ ,，\\u00a0\\u202f])[0-9０-９]{3}(?:\\1[0-9０-９]{3})?");
 	private static final int MAX_HTML=512*1024;
 	static final String MOBILE_UA="Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36";
 	private static final OkHttpClient CLIENT=new OkHttpClient.Builder().proxy(Proxy.NO_PROXY).cookieJar(CookieJar.NO_COOKIES)
@@ -65,6 +77,15 @@ public final class QQGroupSource{
 		private Page(String finalUrl,Observation observation){ this.finalUrl=finalUrl; this.observation=observation; }
 	}
 
+	/** A transient upstream failure. A negative delay means Retry-After exceeds the UI retry budget. */
+	public static final class TemporaryFailure extends IOException{
+		public final long retryDelayMillis;
+		private TemporaryFailure(long retryDelayMillis){
+			super("QQ group read temporarily unavailable");
+			this.retryDelayMillis=retryDelayMillis;
+		}
+	}
+
 	public static boolean validShareUrl(String url){
 		if(url==null || url.length()>4096 || !SHARE_SHAPE.matcher(url).matches() || url.matches(".*[\\\\#<>\"'].*") || Pattern.compile("%(?![0-9a-fA-F]{2})").matcher(url).find()) return false;
 		HttpUrl parsed=HttpUrl.parse(url);
@@ -74,6 +95,8 @@ public final class QQGroupSource{
 		HashSet<String> seen=new HashSet<>();
 		for(int i=0;i<parsed.querySize();i++){
 			String key=parsed.queryParameterName(i), value=parsed.queryParameterValue(i);
+			// URLSearchParams skips empty segments between ampersands. Never rewrite the signed URL.
+			if(key.isEmpty() && value==null) continue;
 			if(!SHARE_KEYS.contains(key) || !seen.add(key) || value==null || !value.matches("[\\x21-\\x7e]+")) return false;
 		}
 		return seen.containsAll(Set.of("authKey","busi_data","data","tempid"));
@@ -106,25 +129,75 @@ public final class QQGroupSource{
 
 	/** Read the actual public SSR, even when system WebView/JS is unavailable. */
 	public static Page readPage(String initial,Consumer<Call> pending) throws IOException{
+		return readPage(initial,pending,()->false,url->newCall(url,"text/html"));
+	}
+
+	/** Retry the same authorized read once, without delaying the first result that can be rendered. */
+	public static Page readDetailPage(String initial,Consumer<Call> pending,BooleanSupplier cancelled,
+			LongPredicate awaitRetry) throws IOException{
+		return readDetailPage(initial,pending,cancelled,awaitRetry,url->newCall(url,"text/html"));
+	}
+
+	static Page readDetailPage(String initial,Consumer<Call> pending,BooleanSupplier cancelled,
+			LongPredicate awaitRetry,Function<String,Call> calls) throws IOException{
+		try{ return readPage(initial,pending,cancelled,calls); }
+		catch(TemporaryFailure temporary){
+			if(temporary.retryDelayMillis<0 || cancelled.getAsBoolean() || !awaitRetry.test(temporary.retryDelayMillis)) throw temporary;
+			return readPage(initial,pending,cancelled,calls);
+		}
+	}
+
+	private static Page readPage(String initial,Consumer<Call> pending,BooleanSupplier cancelled,
+			Function<String,Call> calls) throws IOException{
 		String url=initial;
 		for(int hop=0;hop<2;hop++){
-			if(!validShareUrl(url)) throw failed();
-			Call call=newCall(url, "text/html");
+			if(cancelled.getAsBoolean() || !validShareUrl(url)) throw failed();
+			Call call=calls.apply(url);
 			pending.accept(call);
 			try(Response response=call.execute()){
-				if(!url.equals(response.request().url().toString())) throw failed();
+				if(cancelled.getAsBoolean() || !url.equals(response.request().url().toString())) throw failed();
+				String target=response.header("Location");
 				if(Set.of(301,302,303,307,308).contains(response.code())){
-					String target=response.header("Location");
 					if(hop!=0 || !url.startsWith("https://qm.qq.com/q/") || target==null || !target.startsWith("https://qun.qq.com/") || !validShareUrl(target)) throw failed();
 					url=target;
 					continue;
 				}
-				if(response.code()==429 || response.code()>=500) throw failed();
-				if(!url.startsWith("https://qun.qq.com/") || !response.isSuccessful() || !isHtml(response.body())) return new Page(url,unavailable(State.UNAVAILABLE));
-				return new Page(url,parseHtml(new String(readBytes(response.body(),MAX_HTML),StandardCharsets.UTF_8)));
-			}catch(IOException ignored){ throw failed(); }
+				int status=response.code();
+				if(status==429 || status>=500){
+					if(status==429 || status==500 || status==502 || status==503 || status==504)
+						throw new TemporaryFailure(retryDelayMillis(status,response.header("Retry-After"),System.currentTimeMillis()));
+					throw failed();
+				}
+				if(!url.startsWith("https://qun.qq.com/") || !response.isSuccessful() || !isHtml(response.body()))
+					return new Page(url,unavailable(State.UNAVAILABLE));
+				String html=new String(readBytes(response.body(),MAX_HTML),StandardCharsets.UTF_8);
+				if(cancelled.getAsBoolean()) throw failed();
+				return new Page(url,parseHtml(html));
+			}catch(TemporaryFailure temporary){ throw temporary; }
+			catch(IOException io){
+				if(!cancelled.getAsBoolean() && retryableTransport(io)) throw new TemporaryFailure(400);
+				throw failed();
+			}
 		}
 		throw failed();
+	}
+
+	public static boolean retryableTransport(IOException error){
+		return error instanceof ConnectException || error instanceof EOFException || error instanceof SocketTimeoutException
+				|| error instanceof InterruptedIOException && "timeout".equals(error.getMessage());
+	}
+
+	/** Limited to a delay short enough for an interactive retry; -1 leaves retry to the user. */
+	public static long retryDelayMillis(int status,String retryAfter,long now){
+		if(status!=429 && status!=500 && status!=502 && status!=503 && status!=504) return -1;
+		if(retryAfter==null) return status==429 ? -1 : 400;
+		String header=retryAfter.trim();
+		try{
+			long wait;
+			if(header.matches("[0-9]+")) wait=Math.multiplyExact(Long.parseLong(header),1000);
+			else wait=Math.subtractExact(ZonedDateTime.parse(header,DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli(),now);
+			return wait>2_000 ? -1 : Math.max(400,wait);
+		}catch(ArithmeticException | NumberFormatException | DateTimeParseException invalid){ return -1; }
 	}
 
 	/** Only call after checking a fixed allowed QQ URL. Carries no first-party state. */
@@ -161,21 +234,50 @@ public final class QQGroupSource{
 	public static Observation parseHtml(String html){
 		if(html==null || html.length()>MAX_HTML) return unavailable(State.UNAVAILABLE);
 		Document doc=Jsoup.parse(html);
-		String number=numbers(text(doc,PAGE+".detail-info .normal-code, "+PAGE+".detail-info .lianghao-code").replaceFirst("^\\s*(?:QQ)?群号\\s*[:：]\\s*", ""));
-		String error=text(doc,"#__nuxt .q-blank-page .q-blank-page__title");
+		Element numberNode=unique(doc,PAGE+".detail-info .normal-code, "+PAGE+".detail-info .lianghao-code");
+		String number=numbers(text(numberNode).replaceFirst("^\\s*(?:QQ)?群号\\s*[:：]\\s*", ""));
+		String error=text(unique(doc,"#__nuxt .q-blank-page .q-blank-page__title"));
 		if(BLOCK_WORDS.contains(error) && GROUP_NUMBER.matcher(number).matches())
 			return new Observation(State.SUSPECTED,null,number,null,null,null);
-		String name=limit(text(doc,PAGE+".group-name"),120);
+		Element nameNode=unique(doc,PAGE+".group-name");
+		String name=limit(text(nameNode),120);
 		if(!error.isEmpty() || name.isEmpty() || !GROUP_NUMBER.matcher(number).matches()) return unavailable(State.UNAVAILABLE);
-		String memberText=numbers(text(doc,PAGE+".detail-info .member-count").replaceFirst("(?:群成员|成员|人)\\s*$", ""));
-		Integer memberCount=memberText.matches("[0-9]{1,7}") && Integer.parseInt(memberText)<=1_000_000 ? Integer.valueOf(memberText) : null;
+
+		Set<Element> cards=new HashSet<>(doc.select(CARD));
+		Element card=owningCard(numberNode,cards);
+		if(card==null || owningCard(nameNode,cards)!=card) return unavailable(State.UNAVAILABLE);
+		// Do not infer a count on a page with more than one candidate card.
+		Integer members=cards.size()==1 ? memberCount(unique(doc,PAGE+".detail-info .member-count")) : null;
 		Element description=unique(doc,PAGE+".group-description__content"), avatar=unique(doc,PAGE+".avatar-wrapper img.avatar");
-		String image=avatar==null ? null : avatar.attr("src");
-		return new Observation(State.AVAILABLE,name,number,memberCount,description==null ? null : limit(description.text(),1200),isAvatarFor(image,number) ? image : null);
+		String image=owningCard(avatar,cards)==card ? avatar.attr("src") : null;
+		return new Observation(State.AVAILABLE,name,number,members,owningCard(description,cards)==card ? limit(description.text(),1200) : null,isAvatarFor(image,number) ? image : null);
 	}
 
 	private static Element unique(Document doc,String selector){ var result=doc.select(selector); return result.size()==1 ? result.first() : null; }
-	private static String text(Document doc,String selector){ Element el=unique(doc,selector); return el==null ? "" : el.text(); }
+	private static String text(Element element){ return element==null ? "" : element.text(); }
+	private static Element owningCard(Element element,Set<Element> cards){
+		for(Element current=element;current!=null;current=current.parent()){
+			if(cards.contains(current)) return current;
+		}
+		return null;
+	}
+	private static Integer memberCount(Element element){
+		if(element==null) return null;
+		// Keep the actual separators, unlike Element.text(), and only then normalize proven numeric tokens.
+		String text=trimMemberText(MEMBER_SUFFIX.matcher(trimMemberText(element.wholeText())).replaceFirst(""));
+		if(!MEMBER_PLAIN.matcher(text).matches() && !MEMBER_GROUPED.matcher(text).matches()) return null;
+		String digits=numbers(text);
+		if(digits.length()>7) return null;
+		int count=Integer.parseInt(digits);
+		return count<=1_000_000 ? count : null;
+	}
+	private static String trimMemberText(String text){
+		int start=0,end=text.length();
+		while(start<end && isMemberSpace(text.charAt(start))) start++;
+		while(end>start && isMemberSpace(text.charAt(end-1))) end--;
+		return text.substring(start,end);
+	}
+	private static boolean isMemberSpace(char c){ return Character.isSpaceChar(c) || c>='\t' && c<='\r' || c=='\ufeff'; }
 	private static String numbers(String s){
 		StringBuilder out=new StringBuilder();
 		for(int i=0;i<s.length();i++){

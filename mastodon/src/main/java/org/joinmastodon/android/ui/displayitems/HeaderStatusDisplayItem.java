@@ -45,7 +45,6 @@ import org.joinmastodon.android.model.Relationship;
 import org.joinmastodon.android.model.Status;
 import org.joinmastodon.android.model.StatusPrivacy;
 import org.joinmastodon.android.ui.M3AlertDialogBuilder;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.Snackbar;
 import org.joinmastodon.android.ui.sheets.ComposerVisibilitySheet;
 import org.joinmastodon.android.ui.text.HtmlParser;
@@ -148,8 +147,6 @@ public class HeaderStatusDisplayItem extends StatusDisplayItem{
 			clickableThing=findViewById(R.id.clickable_thing);
 			if(clickableThing!=null)
 				clickableThing.setOnClickListener(this::onAvaClick);
-			avatar.setOutlineProvider(OutlineProviders.roundedRect(10));
-			avatar.setClipToOutline(true);
 			more.setOnClickListener(this::onMoreClick);
 
 			optionsMenu=new PopupMenu(activity, more);

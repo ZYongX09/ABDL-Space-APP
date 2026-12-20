@@ -3,9 +3,9 @@ package org.joinmastodon.android.ui.views;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
-import android.graphics.RectF;
 import android.util.AttributeSet;
 import android.view.Gravity;
 import android.view.View;
@@ -13,7 +13,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 
 import org.joinmastodon.android.R;
-import org.joinmastodon.android.ui.OutlineProviders;
+import org.joinmastodon.android.ui.glass.coloros.shape.AvatarSuperellipse;
 
 import androidx.annotation.Nullable;
 import me.grishka.appkit.utils.CustomViewHelper;
@@ -21,7 +21,7 @@ import me.grishka.appkit.utils.CustomViewHelper;
 public class AvatarPileView extends LinearLayout implements CustomViewHelper{
 	public final ImageView[] avatars=new ImageView[3];
 	private final Paint borderPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
-	private final RectF tmpRect=new RectF();
+	private final Path borderPath=new Path();
 
 	public AvatarPileView(Context context){
 		super(context);
@@ -42,16 +42,16 @@ public class AvatarPileView extends LinearLayout implements CustomViewHelper{
 		setLayerType(LAYER_TYPE_HARDWARE, null);
 		setPaddingRelative(dp(16), 0, 0, 0);
 		setClipToPadding(false);
+		int size=dp(32), gap=dp(2);
+		AvatarSuperellipse.setPath(borderPath,-gap,-gap,size+gap,size+gap);
 		for(int i=0;i<avatars.length;i++){
-			ImageView ava=new ImageView(getContext());
+			ImageView ava=new AvatarImageView(getContext());
 			ava.setScaleType(ImageView.ScaleType.CENTER_CROP);
-			ava.setOutlineProvider(OutlineProviders.roundedRect(6));
-			ava.setClipToOutline(true);
 			ava.setImageResource(R.drawable.image_placeholder);
 			ava.setPivotX(dp(16));
 			ava.setPivotY(dp(32));
 			ava.setRotation((avatars.length-1-i)*(-2f));
-			LayoutParams lp=new LayoutParams(dp(32), dp(32));
+			LayoutParams lp=new LayoutParams(size, size);
 			lp.gravity=Gravity.CENTER_VERTICAL;
 			if(i<avatars.length-1)
 				lp.setMarginEnd(dp(-16));
@@ -69,13 +69,11 @@ public class AvatarPileView extends LinearLayout implements CustomViewHelper{
 
 	@Override
 	protected boolean drawChild(Canvas canvas, View child, long drawingTime){
-		tmpRect.set(child.getLeft(), child.getTop(), child.getRight(), child.getBottom());
-		tmpRect.offset(child.getTranslationX(), child.getTranslationY());
-		tmpRect.inset(dp(-2), dp(-2));
-		canvas.save();
-		canvas.rotate(child.getRotation(), child.getLeft()+child.getPivotX(), child.getTop()+child.getPivotY());
-		canvas.drawRoundRect(tmpRect, dp(8), dp(8), borderPaint);
-		canvas.restore();
+		int save=canvas.save();
+		canvas.translate(child.getLeft(),child.getTop());
+		canvas.concat(child.getMatrix());
+		canvas.drawPath(borderPath,borderPaint);
+		canvas.restoreToCount(save);
 		return super.drawChild(canvas, child, drawingTime);
 	}
 }

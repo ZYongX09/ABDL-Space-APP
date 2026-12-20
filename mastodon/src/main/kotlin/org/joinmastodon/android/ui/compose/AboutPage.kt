@@ -53,6 +53,7 @@ import org.joinmastodon.android.ui.compose.ui.isInDarkTheme
 import org.joinmastodon.android.ui.compose.utils.BlurredBar
 import org.joinmastodon.android.ui.compose.utils.PageBlurGraphicsSafety
 import org.joinmastodon.android.ui.compose.utils.PageTextureBlur
+import org.joinmastodon.android.ui.compose.utils.clipAvatar
 import org.joinmastodon.android.ui.compose.utils.safeBackdropRecording
 import org.joinmastodon.android.ui.compose.utils.pageContentPadding
 import org.joinmastodon.android.ui.compose.utils.pageScrollModifiers
@@ -142,6 +143,29 @@ fun AboutPage(
 }
 
 @Composable
+internal fun AboutLogo(scrollProgressProvider: () -> Float) {
+	Box(
+		contentAlignment = Alignment.Center,
+		modifier = Modifier
+			.size(88.dp)
+			.graphicsLayer {
+				val progress = ((scrollProgressProvider() - 0.35f) / 0.15f).coerceIn(0f, 1f)
+				alpha = 1 - progress
+				scaleX = 1 - progress * 0.05f
+				scaleY = 1 - progress * 0.05f
+			}
+			.clipAvatar()
+			.background(Color.White),
+	) {
+		Image(
+			modifier = Modifier.size(74.dp),
+			painter = painterResource(R.drawable.ic_ntf_logo),
+			contentDescription = null,
+		)
+	}
+}
+
+@Composable
 private fun AboutContent(
 	padding: PaddingValues,
 	topAppBarScrollBehavior: ScrollBehavior,
@@ -219,26 +243,7 @@ private fun AboutContent(
 				.onSizeChanged { size -> with(density) { logoHeightDp = size.height.toDp() } },
 			horizontalAlignment = Alignment.CenterHorizontally,
 		) {
-			Box(
-				contentAlignment = Alignment.Center,
-				modifier = Modifier
-					.size(88.dp)
-					.graphicsLayer {
-						val progress = ((scrollProgressProvider() - 0.35f) / 0.15f).coerceIn(0f, 1f)
-						clip = true
-						shape = RoundedCornerShape(24.dp)
-						alpha = 1 - progress
-						scaleX = 1 - progress * 0.05f
-						scaleY = 1 - progress * 0.05f
-					}
-					.background(Color.White),
-			) {
-				Image(
-					modifier = Modifier.size(74.dp),
-					painter = painterResource(R.drawable.ic_ntf_logo),
-					contentDescription = null,
-				)
-			}
+			AboutLogo(scrollProgressProvider)
 			PageTextureBlur(
 				backdrop = backdrop,
 				shape = RoundedCornerShape(16.dp),

@@ -115,7 +115,7 @@
 			android:paddingHorizontal="4dp"
 			android:contentDescription="@string/my_profile">
 
-			<ImageView
+			<org.joinmastodon.android.ui.views.CircularAvatarImageView
 				android:id="@+id/tab_profile_ava"
 				android:layout_width="28dp"
 				android:layout_height="28dp"

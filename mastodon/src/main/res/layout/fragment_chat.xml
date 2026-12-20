@@ -23,7 +23,7 @@
 			android:contentDescription="@string/back"
 			android:src="@drawable/ic_arrow_back_24" />
 
-		<ImageView
+		<org.joinmastodon.android.ui.views.CircularAvatarImageView
 			android:id="@+id/peer_avatar"
 			android:layout_width="40dp"
 			android:layout_height="40dp"

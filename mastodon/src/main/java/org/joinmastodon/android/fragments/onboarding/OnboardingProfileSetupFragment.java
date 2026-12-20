@@ -24,7 +24,6 @@ import org.joinmastodon.android.model.Account;
 import org.joinmastodon.android.model.AccountField;
 import org.joinmastodon.android.model.viewmodel.CheckableListItem;
 import org.joinmastodon.android.ui.M3AlertDialogBuilder;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.SingleImagePhotoViewerListener;
 import org.joinmastodon.android.ui.adapters.GenericListItemsAdapter;
 import org.joinmastodon.android.ui.photoviewer.AvatarCropper;
@@ -89,9 +88,6 @@ public class OnboardingProfileSetupFragment extends ToolbarFragment{
 		btn=view.findViewById(R.id.btn_next);
 		btn.setOnClickListener(v->onButtonClick());
 		buttonBar=view.findViewById(R.id.button_bar);
-
-		avaImage.setOutlineProvider(OutlineProviders.roundedRect(24));
-		avaImage.setClipToOutline(true);
 
 		Account account=AccountSessionManager.getInstance().getAccount(accountID).self;
 		if(savedInstanceState==null){
@@ -163,8 +159,7 @@ public class OnboardingProfileSetupFragment extends ToolbarFragment{
 			if(!isTablet){
 				getActivity().setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
 			}
-			int radius=V.dp(25);
-			new AvatarCropper(getActivity(), data.getData(), new SingleImagePhotoViewerListener(avaImage, avaBorder, new int[]{radius, radius, radius, radius}, this, ()->{}, null, null, null), (thumbnail, newUri)->{
+			new AvatarCropper(getActivity(), data.getData(), SingleImagePhotoViewerListener.forAvatar(avaImage, avaBorder, this, ()->{}, null), (thumbnail, newUri)->{
 				getActivity().setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
 				avaImage.setImageDrawable(thumbnail);
 				avaImage.setForeground(null);

@@ -32,7 +32,7 @@ import org.joinmastodon.android.model.sponsors.SponsorModels.*;
 import org.joinmastodon.android.sponsors.SponsorOperation;
 import org.joinmastodon.android.sponsors.SponsorRefresh;
 import org.joinmastodon.android.sponsors.SponsorUi;
-import org.joinmastodon.android.ui.OutlineProviders;
+import org.joinmastodon.android.ui.views.CircularAvatarImageView;
 import me.grishka.appkit.imageloader.ViewImageLoader;
 import me.grishka.appkit.imageloader.requests.UrlImageLoaderRequest;
 
@@ -284,8 +284,7 @@ public class SponsorCenterFragment extends LoaderFragment{
 		hero.setPadding(V.dp(14), V.dp(8), V.dp(14), V.dp(8));
 		LinearLayout row=new LinearLayout(getActivity()); row.setGravity(android.view.Gravity.CENTER_VERTICAL);
 		hero.addView(row, new LinearLayout.LayoutParams(-1, -2));
-		ImageView avatar=new ImageView(getActivity()); avatar.setScaleType(ImageView.ScaleType.CENTER_CROP); avatar.setImageResource(R.drawable.default_avatar);
-		avatar.setOutlineProvider(OutlineProviders.OVAL); avatar.setClipToOutline(true);
+		ImageView avatar=new CircularAvatarImageView(getActivity()); avatar.setScaleType(ImageView.ScaleType.CENTER_CROP); avatar.setImageResource(R.drawable.default_avatar);
 		row.addView(avatar, new LinearLayout.LayoutParams(V.dp(54), V.dp(54)));
 		if(session!=null && session.self!=null && session.self.avatarStatic!=null && !session.self.avatarStatic.isBlank())
 			ViewImageLoader.loadWithoutAnimation(avatar, avatar.getDrawable(), new UrlImageLoaderRequest(GlobalUserPreferences.playGifs ? session.self.avatar : session.self.avatarStatic, V.dp(54), V.dp(54)));

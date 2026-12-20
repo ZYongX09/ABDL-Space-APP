@@ -62,7 +62,7 @@
 			android:foregroundTint="?colorM3OnSurfaceVariant"
 			android:padding="8dp">
 			
-			<ImageView
+			<org.joinmastodon.android.ui.views.CircularAvatarImageView
 				android:id="@+id/avatar"
 				android:layout_width="24dp"
 				android:layout_height="24dp"

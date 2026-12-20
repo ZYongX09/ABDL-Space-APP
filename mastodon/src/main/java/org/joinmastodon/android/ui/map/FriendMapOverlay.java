@@ -39,6 +39,7 @@ import org.joinmastodon.android.model.map.MapModels;
 import org.joinmastodon.android.sponsors.SponsorUi;
 import org.joinmastodon.android.ui.compose.navigation.MapNavigationBackdrop;
 import org.joinmastodon.android.ui.utils.UiUtils;
+import org.joinmastodon.android.ui.views.CircularAvatarImageView;
 
 /** Map content stays interactive outside the controls and the embedded sheet. */
 public final class FriendMapOverlay extends FrameLayout{
@@ -530,8 +531,8 @@ public final class FriendMapOverlay extends FrameLayout{
 	}
 	private boolean canOpenProfile(MapModels.Point point){ return !point.anonymous&&point.account!=null&&point.account.id!=null; }
 	private ImageView avatar(MapModels.Point point,int size){
-		ImageView image=new ImageView(getContext()); image.setScaleType(ImageView.ScaleType.CENTER_CROP); image.setImageResource(point.anonymous?R.drawable.ic_person_24px:R.drawable.image_placeholder);
-		image.setBackground(SponsorUi.rounded(withAlpha(primary,.12f),size/2)); image.setOutlineProvider(org.joinmastodon.android.ui.OutlineProviders.OVAL); image.setClipToOutline(true);
+		ImageView image=new CircularAvatarImageView(getContext()); image.setScaleType(ImageView.ScaleType.CENTER_CROP); image.setImageResource(point.anonymous?R.drawable.ic_person_24px:R.drawable.image_placeholder);
+		image.setBackgroundColor(withAlpha(primary,.12f));
 		if(!point.anonymous&&point.account!=null&&point.account.avatar!=null) org.joinmastodon.android.ui.utils.NBWImageRequests.load(image,image.getDrawable(),org.joinmastodon.android.ui.utils.NBWImageRequests.current(new UrlImageLoaderRequest(point.account.avatar,V.dp(size),V.dp(size))));
 		return image;
 	}

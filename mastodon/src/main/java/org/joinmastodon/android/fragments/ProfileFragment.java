@@ -88,10 +88,10 @@ import org.joinmastodon.android.model.FamiliarFollowers;
 import org.joinmastodon.android.model.Relationship;
 import org.joinmastodon.android.model.viewmodel.AccountViewModel;
 import org.joinmastodon.android.ui.M3AlertDialogBuilder;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.SimpleViewHolder;
 import org.joinmastodon.android.ui.SingleImagePhotoViewerListener;
 import org.joinmastodon.android.ui.Snackbar;
+import org.joinmastodon.android.ui.drawables.AvatarBorderDrawable;
 import org.joinmastodon.android.ui.photoviewer.AvatarCropper;
 import org.joinmastodon.android.ui.photoviewer.PhotoViewer;
 import org.joinmastodon.android.ui.sheets.BadgeExplainerSheet;
@@ -255,6 +255,7 @@ public class ProfileFragment extends LoaderFragment implements ScrollableToTop, 
 		avatar=content.findViewById(R.id.avatar);
 		cover=content.findViewById(R.id.cover);
 		avatarBorder=content.findViewById(R.id.avatar_border);
+		avatarBorder.setBackground(new AvatarBorderDrawable(UiUtils.getThemeColor(avatarBorder.getContext(), R.attr.colorM3Surface), V.dp(4)));
 		name=content.findViewById(R.id.name);
 		username=content.findViewById(R.id.username);
 		usernameDomain=content.findViewById(R.id.username_domain);
@@ -296,9 +297,6 @@ public class ProfileFragment extends LoaderFragment implements ScrollableToTop, 
 				content.findViewById(R.id.familiar_followers_ava3),
 		};
 		familiarFollowersLabel=content.findViewById(R.id.familiar_followers_label);
-
-		avatar.setOutlineProvider(OutlineProviders.roundedRect(24));
-		avatar.setClipToOutline(true);
 
 		noteEdit=content.findViewById(R.id.note_edit);
 		noteWrap=content.findViewById(R.id.note_edit_wrap);
@@ -1724,9 +1722,8 @@ public class ProfileFragment extends LoaderFragment implements ScrollableToTop, 
 			Drawable ava=avatar.getDrawable();
 			if(ava==null)
 				return;
-			int radius=V.dp(25);
 			currentPhotoViewer=new PhotoViewer(getActivity(), null, createFakeAttachments(account.avatar, ava), 0,
-					null, accountID, new SingleImagePhotoViewerListener(avatar, avatarBorder, new int[]{radius, radius, radius, radius}, this, ()->currentPhotoViewer=null, ()->ava, null, null));
+					null, accountID, SingleImagePhotoViewerListener.forAvatar(avatar, avatarBorder, this, ()->currentPhotoViewer=null, ()->ava));
 		}
 	}
 
@@ -1773,8 +1770,7 @@ public class ProfileFragment extends LoaderFragment implements ScrollableToTop, 
 				if(!isTablet){
 					getActivity().setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
 				}
-				int radius=V.dp(25);
-				new AvatarCropper(getActivity(), data.getData(), new SingleImagePhotoViewerListener(avatar, avatarBorder, new int[]{radius, radius, radius, radius}, this, ()->{}, null, null, null), (thumbnail, uri)->{
+				new AvatarCropper(getActivity(), data.getData(), SingleImagePhotoViewerListener.forAvatar(avatar, avatarBorder, this, ()->{}, null), (thumbnail, uri)->{
 					getActivity().setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
 					avatar.setImageDrawable(thumbnail);
 					editNewAvatar=uri;

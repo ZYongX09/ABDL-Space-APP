@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -52,7 +53,7 @@ import org.joinmastodon.android.api.session.ContentAccessCoordinator;
 import org.joinmastodon.android.model.Token;
 import org.joinmastodon.android.qqgroups.QQGroupSource;
 import org.joinmastodon.android.security.AppSecurity;
-import org.joinmastodon.android.ui.OutlineProviders;
+import org.joinmastodon.android.ui.glass.coloros.shape.AvatarSuperellipse;
 import org.joinmastodon.android.ui.navigation.StackBackActivity;
 import org.joinmastodon.android.ui.utils.UiUtils;
 
@@ -358,16 +359,21 @@ public class QQGroupPublishFragment extends Fragment implements WindowInsetsAwar
 		int dark=color(context, R.attr.colorM3OutlineVariant);
 		View placeholder=new View(context){
 			private final Paint paint=new Paint();
+			private final Path avatarPath=new Path();
+			@Override protected void onSizeChanged(int w,int h,int oldw,int oldh){
+				AvatarSuperellipse.setPath(avatarPath,0,0,w,h);
+			}
 			@Override protected void onDraw(Canvas canvas){
+				int save=canvas.save();
+				canvas.clipPath(avatarPath);
 				canvas.drawColor(light);
 				paint.setColor(dark);
 				float cell=getWidth()/6f;
 				for(int y=0; y<6; y++)
 					for(int x=y%2; x<6; x+=2) canvas.drawRect(x*cell, y*cell, (x+1)*cell, (y+1)*cell, paint);
+				canvas.restoreToCount(save);
 			}
 		};
-		placeholder.setOutlineProvider(OutlineProviders.roundedRect(11));
-		placeholder.setClipToOutline(true);
 		placeholder.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
 		return placeholder;
 	}

@@ -13,6 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import org.joinmastodon.android.R;
+import org.joinmastodon.android.ui.views.AvatarImageView;
 import org.joinmastodon.android.api.requests.search.GetSearchResults;
 import org.joinmastodon.android.api.session.AccountSessionManager;
 import org.joinmastodon.android.model.Emoji;
@@ -20,7 +21,6 @@ import org.joinmastodon.android.model.Hashtag;
 import org.joinmastodon.android.model.SearchResults;
 import org.joinmastodon.android.model.viewmodel.AccountViewModel;
 import org.joinmastodon.android.ui.BetterItemAnimator;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.utils.HideableSingleViewRecyclerAdapter;
 import org.joinmastodon.android.ui.utils.UiUtils;
 import org.joinmastodon.android.ui.views.FilterChipView;
@@ -366,8 +366,7 @@ public class ComposeAutocompleteViewController{
 			super(activity, R.layout.item_autocomplete_user, list);
 			ava=findViewById(R.id.photo);
 			username=findViewById(R.id.username);
-			ava.setOutlineProvider(OutlineProviders.OVAL);
-			ava.setClipToOutline(true);
+			((AvatarImageView)ava).setAvatarClipping(true);
 		}
 
 		@Override
@@ -492,6 +491,7 @@ public class ComposeAutocompleteViewController{
 			super(activity, R.layout.item_autocomplete_user, list);
 			ava=findViewById(R.id.photo);
 			name=findViewById(R.id.username);
+			((AvatarImageView)ava).setAvatarClipping(false);
 		}
 
 		@Override

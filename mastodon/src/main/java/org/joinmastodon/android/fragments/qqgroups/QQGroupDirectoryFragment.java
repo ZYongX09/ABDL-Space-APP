@@ -52,9 +52,9 @@ import org.joinmastodon.android.api.session.AccountSession;
 import org.joinmastodon.android.api.session.AccountSessionManager;
 import org.joinmastodon.android.api.session.ContentAccessCoordinator;
 import org.joinmastodon.android.qqgroups.QQGroupRetirements;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.utils.QQGroupAvatarImageDownloader;
 import org.joinmastodon.android.ui.utils.UiUtils;
+import org.joinmastodon.android.ui.views.AvatarFrameLayout;
 import org.joinmastodon.android.ui.views.FlowLayout;
 
 import java.util.ArrayList;
@@ -732,10 +732,8 @@ public class QQGroupDirectoryFragment extends Fragment{
 			row.setLayoutParams(new RecyclerView.LayoutParams(MATCH, V.dp(71)));
 			row.setGravity(Gravity.CENTER_VERTICAL);
 			row.setBackground(ripple(Color.TRANSPARENT, 8, Color.TRANSPARENT, text));
-			FrameLayout avatarBox=new FrameLayout(context);
+			FrameLayout avatarBox=new AvatarFrameLayout(context);
 			avatarBox.setBackgroundColor(color(context, R.attr.colorM3SurfaceVariant));
-			avatarBox.setOutlineProvider(OutlineProviders.roundedRect(11));
-			avatarBox.setClipToOutline(true);
 			ImageView placeholder=image(context, R.drawable.ic_group_24px, muted, 24);
 			avatarBox.addView(placeholder, new FrameLayout.LayoutParams(V.dp(24), V.dp(24), Gravity.CENTER));
 			ImageView avatar=new ImageView(context);

@@ -12,7 +12,6 @@ import android.widget.TextView;
 import org.joinmastodon.android.GlobalUserPreferences;
 import org.joinmastodon.android.R;
 import org.joinmastodon.android.model.Status;
-import org.joinmastodon.android.ui.OutlineProviders;
 import org.joinmastodon.android.ui.text.CustomEmojiSpan;
 import org.joinmastodon.android.ui.text.HtmlParser;
 import org.joinmastodon.android.ui.utils.CustomEmojiHelper;
@@ -98,9 +97,6 @@ public class InlineStatusStatusDisplayItem extends StatusDisplayItem{
 			text=findViewById(R.id.text);
 			ava=findViewById(R.id.ava);
 			header=findViewById(R.id.header);
-
-			ava.setOutlineProvider(OutlineProviders.roundedRect(4));
-			ava.setClipToOutline(true);
 		}
 
 		@Override
