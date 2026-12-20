@@ -174,6 +174,8 @@ public class MastodonAPIController{
 					builder.header("X-ABDL-QQ-Groups", "1");
 
 				if(req.contentOwner()!=null) builder.tag(org.joinmastodon.android.api.session.ContentAccessCoordinator.Owner.class,req.contentOwner());
+				if(req instanceof org.joinmastodon.android.api.requests.map.MapRequest<?> map && map.isSafetyWithdrawal())
+					builder.tag(ContentAccessInterceptor.MapRetraction.class,ContentAccessInterceptor.MapRetraction.ONLY);
 				Request hreq=builder.build();
 				if(req.canceled) return;
 				if(!req.acceptsRemoteResponse() || !req.contentDispatchAllowed()){ req.rejectRemoteWork(); return; }
@@ -196,7 +198,8 @@ public class MastodonAPIController{
 					public void onFailure(@NonNull Call call, @NonNull IOException e){
 						if(req.canceled)
 							return;
-						String why=e.getClass().getSimpleName()+": "+e.getMessage(); Log.w(TAG, "request_failed "+req.getMethod()+" "+diagPath(req)+" "+(why.length()>140?why.substring(0,140):why));
+						String why=e.getClass().getSimpleName()+(req.isSensitiveRequest()?"":": "+e.getMessage());
+						Log.w(TAG, "request_failed "+req.getMethod()+" "+diagPath(req)+" "+(why.length()>140?why.substring(0,140):why));
 						if(BuildConfig.DEBUG && !req.isSensitiveRequest())
 							Log.w(TAG, logTag(session)+""+hreq+" failed", e);
 						synchronized(req){
@@ -268,7 +271,8 @@ public class MastodonAPIController{
 											respObj=null;
 									}
 								}catch(JsonIOException|JsonSyntaxException x){
-									String parseWhy=x.getClass().getSimpleName()+": "+x.getMessage(); Log.w(TAG, "response_parse_failed "+req.getMethod()+" "+diagPath(req)+" status="+response.code()+" "+(parseWhy.length()>180?parseWhy.substring(0,180):parseWhy));
+									String parseWhy=x.getClass().getSimpleName()+(req.isSensitiveRequest()?"":": "+x.getMessage());
+									Log.w(TAG, "response_parse_failed "+req.getMethod()+" "+diagPath(req)+" status="+response.code()+" "+(parseWhy.length()>180?parseWhy.substring(0,180):parseWhy));
 									if(BuildConfig.DEBUG && !req.isSensitiveRequest())
 										Log.w(TAG, logTag(session)+response+" error parsing or reading body", x);
 									req.onError(req.isSensitiveRequest() ? "服务器响应格式无效，请重试" : x.getLocalizedMessage(), response.code(), req.isSensitiveRequest() ? null : x);

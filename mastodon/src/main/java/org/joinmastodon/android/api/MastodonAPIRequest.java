@@ -69,7 +69,8 @@ public abstract class MastodonAPIRequest<T> extends APIRequest<T>{
 	/** Called before transport dispatch; no response may borrow the current account's credentials. */
 	boolean prepareContentAccess(AccountSession session){
 		if(!org.joinmastodon.android.api.session.ContentAccessCoordinator.applies(session)) return true;
-		protectedContent=org.joinmastodon.android.api.session.ContentAccessCoordinator.isProtectedRoute(getURL(),getMethod());
+		protectedContent=org.joinmastodon.android.api.session.ContentAccessCoordinator.isProtectedRoute(getURL(),getMethod())
+				&& !(this instanceof org.joinmastodon.android.api.requests.map.MapRequest<?> map && map.isSafetyWithdrawal());
 		if(protectedContent || this instanceof org.joinmastodon.android.api.requests.GetContentAccess)
 			contentOwner=session.getContentAccessCoordinator().capture();
 		return !protectedContent || contentOwner==null || contentOwner.canDispatch();
@@ -388,6 +389,9 @@ public abstract class MastodonAPIRequest<T> extends APIRequest<T>{
 				}
 				callbackDelivered=true;
 				onRequestDone();
+				if(account!=null && "POST".equals(method) && (resp instanceof org.joinmastodon.android.model.Relationship
+						|| resp instanceof org.joinmastodon.android.api.requests.friendcards.FriendCardResponses.Blocked))
+					account.invalidateMapVisibility();
 				if(callback!=null) callback.onSuccess(resp);
 			});
 			return;

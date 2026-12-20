@@ -15,6 +15,8 @@ public interface MapProvider{
 	interface Listener{
 		void onCameraIdle(CameraState camera);
 		void onMarkerClick(MapModels.Point point);
+		/** Expand a coincident group (or at the zoom limit); otherwise zoom towards the group. */
+		default void onClusterClick(List<MapModels.Point> members,boolean expandList){}
 		void onProviderError(String code);
 		default void onMapReady(){}
 		default void onLocationSelected(double latitude, double longitude){}
@@ -29,6 +31,14 @@ public interface MapProvider{
 	void initialize(Listener listener);
 	void setCamera(CameraState camera);
 	CameraState getCamera();
+	/** WGS84 envelope for coarse coverage only. West > east crosses the antimeridian. */
+	default CameraState coverageCamera(CameraState camera){ return camera; }
+	/** False if the current envelope or even one candidate could not be projected reliably. */
+	default boolean isProjectionComplete(){ return true; }
+	/** Unique, in-view people; SDK adapters test marker centers against their projection. */
+	default List<MapModels.Point> visiblePoints(List<MapModels.Point> candidates,CameraState camera){
+		return MapProjection.inBounds(candidates,camera);
+	}
 	void render(List<MapModels.Point> points);
 	void clear();
 	void destroy();

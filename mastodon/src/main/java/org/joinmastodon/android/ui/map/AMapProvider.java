@@ -19,7 +19,7 @@ import com.amap.api.maps.model.BitmapDescriptor;
 import com.amap.api.maps.model.BitmapDescriptorFactory;
 import com.amap.api.maps.model.CameraPosition;
 import com.amap.api.maps.model.LatLng;
-import com.amap.api.maps.model.LatLngBounds;
+import android.graphics.Point;
 import com.amap.api.maps.model.Marker;
 import com.amap.api.maps.model.MarkerOptions;
 
@@ -71,12 +71,20 @@ public final class AMapProvider extends AbstractMapProvider{
 	}
 	@Override protected CameraState readCamera(){
 		CameraPosition position=map.getCameraPosition();
-		if(position==null || mapView.getWidth()<1 || mapView.getHeight()<1) return requestedCamera;
-		LatLngBounds bounds=map.getProjection().getVisibleRegion().latLngBounds;
-		MapCoordinateConverter.Coordinate first=MapCoordinateConverter.gcj02ToWgs84(bounds.southwest.latitude,bounds.southwest.longitude);
-		MapCoordinateConverter.Coordinate second=MapCoordinateConverter.gcj02ToWgs84(bounds.northeast.latitude,bounds.northeast.longitude);
-		MapCoordinateConverter.Coordinate center=MapCoordinateConverter.gcj02ToWgs84(position.target.latitude,position.target.longitude);
-		return new CameraState(Math.min(first.latitude(),second.latitude()),Math.min(first.longitude(),second.longitude()),Math.max(first.latitude(),second.latitude()),Math.max(first.longitude(),second.longitude()),center.latitude(),center.longitude(),Math.round(position.zoom),requestedCamera==null?null:requestedCamera.regionId());
+		if(position==null || position.target==null || mapView.getWidth()<1 || mapView.getHeight()<1) return requestedCamera;
+		return cameraAt(MapCoordinateConverter.gcj02ToWgs84(position.target.latitude,position.target.longitude),Math.round(position.zoom));
+	}
+	@Override protected int maxZoom(){ return Math.min(20,Math.round(map.getMaxZoomLevel())); }
+	@Override protected MapProjection.Viewport viewport(){
+		var projection=map.getProjection();
+		if(projection==null) return null;
+		return new MapProjection.Viewport(mapView.getWidth(),mapView.getHeight(),(lat,lng)->{
+			Point point=projection.toScreenLocation(toSdk(lat,lng));
+			return point==null ? null : new MapProjection.Pixel(point.x,point.y);
+		},(x,y)->{
+			LatLng point=projection.fromScreenLocation(new Point(x,y));
+			return point==null ? null : MapCoordinateConverter.gcj02ToWgs84(point.latitude,point.longitude);
+		});
 	}
 	@Override protected void applyContentInsets(){
 		if(map==null || mapView==null) return;
@@ -100,26 +108,31 @@ public final class AMapProvider extends AbstractMapProvider{
 			@Override public void onMapScreenShot(Bitmap bitmap,int status){ deliver(bitmap); }
 		});
 	}
-	@Override protected MarkerHandle addMarker(String id,double lat,double lng){
-		BitmapDescriptor initial=BitmapDescriptorFactory.defaultMarker();
-		Marker marker=map.addMarker(new MarkerOptions().position(toSdk(lat,lng)).icon(initial).anchor(0.5f,0.5f));
-		if(marker==null) throw new IllegalStateException("Marker unavailable");
-		marker.setObject(id);
+	@Override protected MarkerHandle addMarker(String token,double lat,double lng,Bitmap icon){
+		BitmapDescriptor initial=BitmapDescriptorFactory.fromBitmap(icon);
+		Marker marker;
+		try{
+			marker=map.addMarker(new MarkerOptions().position(toSdk(lat,lng)).icon(initial).anchor(0.5f,0.5f));
+			if(marker==null) throw new IllegalStateException("Marker unavailable");
+			marker.setObject(token);
+		}catch(RuntimeException error){ initial.recycle(); throw error; }
 		return new MarkerHandle(){
 			private BitmapDescriptor descriptor=initial;
 			@Override public void position(double latitude,double longitude){ marker.setPosition(toSdk(latitude,longitude)); }
 			@Override public void icon(Bitmap bitmap){
 				BitmapDescriptor replacement=BitmapDescriptorFactory.fromBitmap(bitmap);
-				marker.setIcon(replacement); descriptor.recycle(); descriptor=replacement;
+				try{ marker.setIcon(replacement); }catch(RuntimeException error){ replacement.recycle(); throw error; }
+				descriptor.recycle(); descriptor=replacement;
 			}
-			@Override public void remove(){ marker.remove(); descriptor.recycle(); }
+			@Override public void selected(boolean selected){ marker.setZIndex(selected?2:1); }
+			@Override public void remove(){ try{ marker.remove(); }finally{ descriptor.recycle(); } }
 		};
 	}
 	@Override public View getSampleSource(){ return mapView; }
 	@Override protected void resumeMap(){ if(mapView!=null) mapView.onResume(); }
 	@Override protected void pauseMap(){ if(mapView!=null) mapView.onPause(); }
 	@Override protected void saveMap(Bundle state){ if(mapView!=null) mapView.onSaveInstanceState(state); }
-	@Override public void onLowMemory(){ if(mapView!=null) mapView.onLowMemory(); }
+	@Override public void onLowMemory(){ super.onLowMemory(); if(mapView!=null) mapView.onLowMemory(); }
 	@Override protected void destroyMap(){
 		if(MapsInitializer.getExceptionLogger()==exceptionLogger) MapsInitializer.setExceptionLogger(null);
 		if(map!=null){ map.setOnCameraChangeListener(null); map.setOnMarkerClickListener(null); map.setOnMapLongClickListener(null); map.setOnMapLoadedListener(null); }

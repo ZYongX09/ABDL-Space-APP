@@ -11,6 +11,10 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
+
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -340,6 +344,108 @@ public class FriendMapOverlayTest{
 		stop=(Button)findText(field(overlay,"body"),context.getString(R.string.map_ui_stop_service)); assertNotNull(stop); assertFalse(stop.isEnabled());
 		assertEquals(0,actions.serviceStops); assertTrue(ready.consent.accepted); overlay.dispose();
 	}
+	private MapModels.Point person(int n){
+		MapModels.Point point=new MapModels.Point(); point.id="p"+n; point.lat=30; point.lng=110; point.precisionLevel="1km";
+		point.account=new MapModels.Account(); point.account.id="u"+n; point.account.displayName="Example "+n;
+		return point;
+	}
+	@Test @Config(sdk=35) public void listIsVirtualizedPreservesItsAnchorAndDistinguishesCountsFromLoading(){
+		FriendMapOverlay overlay=overlay(true); RecyclerView list=field(overlay,"nearbyList");
+		TextView summary=field(overlay,"panelSummary");
+		assertNull(findText(overlay,context.getString(R.string.map_ui_empty_title)));
+		List<MapModels.Point> all=new ArrayList<>(); for(int i=0;i<1000;i++) all.add(person(i));
+		all.add(all.get(42)); overlay.setPoints(all); overlay.setReadState(false,true,false,false,0); layout(overlay,360,800);
+		assertTrue(summary.getText().toString().contains(context.getString(R.string.map_render_loaded,1000)));
+		assertEquals(1001,list.getAdapter().getItemCount()); assertTrue(list.getChildCount()>0 && list.getChildCount()<30);
+		assertTrue(list.canScrollVertically(1));
+		overlay.setReadState(true,false,false,false,1234567); layout(overlay,360,800);
+		assertEquals(context.getString(R.string.map_render_in_view,1000),summary.getText().toString());
+		int events=actions.panels; overlay.setReadState(true,false,false,false,1234567); assertEquals(events,actions.panels);
+		LinearLayoutManager manager=(LinearLayoutManager)list.getLayoutManager();
+		manager.scrollToPositionWithOffset(500,0); layout(overlay,360,800);
+		assertNotNull(findText(list,"Example 499"));
+		all.add(0,person(1001)); overlay.setPoints(all); layout(overlay,360,800);
+		assertEquals(501,manager.findFirstVisibleItemPosition()); assertNotNull(findText(list,"Example 499"));
+		all.get(500).account.displayName="Changed"; overlay.setPoints(all); layout(overlay,360,800);
+		assertNotNull(findText(list,"Changed")); assertNull(findText(list,"Example 499"));
+		overlay.setReadState(true,true,true,false,1234567);
+		assertTrue(summary.getText().toString().contains(context.getString(R.string.map_render_refreshing)));
+		assertEquals(1002,list.getAdapter().getItemCount());
+		overlay.clearPeople(); assertEquals(1,list.getAdapter().getItemCount()); assertNull(findText(list,"Changed"));
+		overlay.dispose();
+	}
+	@Test @Config(sdk=35) public void incompleteOrFailedReadsNeverShowEmptyAndRetryDoesNotLocateOrPublish(){
+		FriendMapOverlay overlay=overlay(true); TextView summary=field(overlay,"panelSummary");
+		overlay.setReadState(false,false,false,true,0); layout(overlay,360,800);
+		assertTrue(summary.isClickable()); assertTrue(summary.performClick()); assertEquals(1,actions.refreshes);
+		findText(overlay,context.getString(R.string.map_render_load_area)).performClick(); assertEquals(2,actions.refreshes);
+		assertEquals(0,actions.locations); assertEquals(0,actions.publishes);
+		assertNull(findText(overlay,context.getString(R.string.map_ui_empty_title)));
+		assertFalse(summary.getText().toString().contains(context.getString(R.string.map_render_in_view,0)));
+		overlay.setReadState(true,false,false,false,0); layout(overlay,360,800);
+		assertNotNull(findText(overlay,context.getString(R.string.map_ui_empty_title)));
+		assertEquals(context.getString(R.string.map_render_in_view,0),summary.getText().toString());
+		overlay.setReadState(true,false,false,true,0); layout(overlay,360,800);
+		assertNull(findText(overlay,context.getString(R.string.map_ui_empty_title)));
+		overlay.dispose();
+	}
+	@Test @Config(sdk=35) public void clusterHasIndependentBackAndResolvesOnlyCurrentMembers(){
+		FriendMapOverlay overlay=overlay(true); RecyclerView list=field(overlay,"nearbyList");
+		var a=person(1); var b=person(2); var c=person(3);
+		overlay.setPoints(List.of(a,b,c)); overlay.setReadState(true,false,false,false,0);
+		overlay.showCluster(List.of(person(3),a,b,b)); layout(overlay,360,800);
+		assertEquals(3,list.getAdapter().getItemCount());
+		assertEquals(context.getString(R.string.map_render_group_count,2),((TextView)field(overlay,"panelSummary")).getText().toString());
+		assertNull(findText(overlay,"Example 3")); assertNotNull(findText(overlay,"Example 1"));
+		actions.interactionAllowed=false;
+		View row=list.findViewHolderForAdapterPosition(1).itemView;
+		row.performClick(); findText(row,context.getString(R.string.map_ui_view_profile)).performClick(); overlay.showPerson(a);
+		assertNull(actions.focused); assertNull(actions.profiled); assertEquals(MapSheetState.Page.NEARBY,overlay.state().page());
+		actions.interactionAllowed=true;
+		row.performClick(); assertSame(a,actions.focused);
+		assertEquals(MapSheetState.Page.PERSON,overlay.state().page()); assertTrue(overlay.onBackPressed());
+		assertEquals(3,list.getAdapter().getItemCount()); assertTrue(overlay.onBackPressed());
+		assertEquals(4,list.getAdapter().getItemCount()); assertEquals(MapSheetState.Page.NEARBY,overlay.state().page());
+		overlay.dispose();
+	}
+	@Test @Config(sdk=35) public void anonymizingOrWithdrawingInvalidatesRowsDetailsProfilesAndSnapshotsImmediately(){
+		FriendMapOverlay overlay=overlay(true); RecyclerView list=field(overlay,"nearbyList");
+		var point=person(1); overlay.setPoints(List.of(point)); overlay.setReadState(true,false,false,false,123);
+		layout(overlay,360,800); View row=list.findViewHolderForAdapterPosition(1).itemView;
+		View oldAction=findText(row,context.getString(R.string.map_ui_view_profile)); assertNotNull(oldAction);
+		overlay.showPerson(point); layout(overlay,360,800);
+		View oldDetail=findText(field(overlay,"body"),context.getString(R.string.map_ui_view_profile)); assertNotNull(oldDetail);
+		ImageView oldAvatar=field(overlay,"detailAvatar");
+		point.anonymous=true; overlay.setPoints(List.of(point)); assertNull(oldAvatar.getDrawable());
+		assertEquals(MapSheetState.Page.NEARBY,overlay.state().page()); assertNull(findText(overlay,"Example 1"));
+		oldAction.performClick(); oldDetail.performClick(); assertNull(actions.profiled);
+		var replacement=person(2); overlay.setPoints(List.of(replacement)); overlay.showPerson(replacement);
+		View source=new View(context); overlay.setSampleSource(source);
+		android.graphics.Bitmap frame=android.graphics.Bitmap.createBitmap(8,8,android.graphics.Bitmap.Config.ARGB_8888);
+		overlay.setSnapshot(frame); overlay.clearPeople(); overlay.setSnapshot(frame);
+		assertNull(field(overlay,"sampleSource")); assertNull(field(overlay,"sdkSnapshot")); assertNull(field(overlay,"selectedId"));
+		assertNull(findText(overlay,"Example 2")); overlay.showPerson(replacement);
+		assertEquals(MapSheetState.Page.NEARBY,overlay.state().page());
+		overlay.showVerificationGate(); overlay.setPoints(List.of(point)); overlay.hideAccessGate();
+		assertEquals(1,list.getAdapter().getItemCount()); frame.recycle(); overlay.dispose();
+	}
+	@Test @Config(sdk=35) public void explicitPublishCannotBeConfusedWithCenterRefreshOrCameraCallbacks(){
+		FriendMapOverlay overlay=overlay(true); MapModels.Settings ready=settings(true);
+		ready.visibility="public"; ready.locationMode="device"; overlay.updateSettings(ready);
+		View center=field(overlay,"centerButton"),refresh=field(overlay,"refreshButton");
+		assertEquals(context.getString(R.string.map_render_center_accessible),center.getContentDescription());
+		assertEquals(context.getString(R.string.map_render_refresh),refresh.getContentDescription());
+		center.performClick(); refresh.performClick(); assertEquals(1,actions.locations); assertEquals(1,actions.refreshes); assertEquals(0,actions.publishes);
+		overlay.onCameraMoved(); assertEquals(0,actions.gestures);
+		send(overlay.mapHost(),MotionEvent.ACTION_DOWN,10,10); send(overlay.mapHost(),MotionEvent.ACTION_MOVE,90,90);
+		send(overlay.mapHost(),MotionEvent.ACTION_MOVE,110,110); assertEquals(1,actions.gestures);
+		overlay.showSettings(); View publish=findText(field(overlay,"body"),context.getString(R.string.map_render_publish));
+		assertNotNull(publish); publish.performClick(); assertEquals(1,actions.publishes);
+		ready.visibility="hidden"; overlay.updateSettings(ready); publish.performClick(); assertEquals(1,actions.publishes);
+		assertNull(findText(field(overlay,"body"),context.getString(R.string.map_render_publish)));
+		ready.visibility="public"; ready.locationMode="pinned"; overlay.updateSettings(ready);
+		assertNull(findText(field(overlay,"body"),context.getString(R.string.map_render_publish))); overlay.dispose();
+	}
 	private android.widget.Switch findSwitch(View view){
 		if(view instanceof android.widget.Switch control) return control;
 		if(view instanceof ViewGroup group) for(int i=0;i<group.getChildCount();i++){ android.widget.Switch result=findSwitch(group.getChildAt(i)); if(result!=null) return result; }
@@ -372,10 +478,15 @@ public class FriendMapOverlayTest{
 		public void precision(String value){ precision=value; }
 		public void stopAppearance(){ stops++; }
 		public void stopService(){ serviceStops++; }
-		public void refresh(){ refreshes++; } public void locate(){} public void visibility(String value){ changed=value; }
+		int panels,locations,publishes,gestures;
+		MapModels.Point focused,profiled;
+		boolean interactionAllowed=true;
+		public boolean canInteract(MapModels.Point point){ return interactionAllowed; }
+		public void refresh(){ refreshes++; } public void locate(){ locations++; } public void visibility(String value){ changed=value; }
+		public void publishLocation(){ publishes++; } public void onMapGesture(){ gestures++; }
 		public void anonymous(boolean value){} public void provider(String value){} public void useDeviceLocation(){} public void beginPin(){}
 		public void confirmPin(){} public void cancelPin(){} public void consent(){ consents++; } public void privacy(){}
-		public void verification(){ verifications++; } public void sponsor(){} public void profile(MapModels.Point point){}
-		public void focus(MapModels.Point point){} public void panelChanged(int top,int bottom){}
+		public void verification(){ verifications++; } public void sponsor(){} public void profile(MapModels.Point point){ profiled=point; }
+		public void focus(MapModels.Point point){ focused=point; } public void panelChanged(int top,int bottom){ panels++; }
 	}
 }

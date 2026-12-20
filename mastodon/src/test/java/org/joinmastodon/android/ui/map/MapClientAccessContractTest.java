@@ -152,12 +152,14 @@ public class MapClientAccessContractTest{
 		String text=fragment();
 		assertTrue(method(text,"View onCreateView(").contains("overlay.showLoadingGate()"));
 		assertTrue(method(text,"void loadSettings(boolean").contains("blockAccess(MapModels.Access.LOADING); overlay.showLoadingGate()"));
-		String block=method(text,"void blockAccess(");
+		assertTrue(method(text,"void blockAccess(").contains("resetView(next,true)"));
+		String block=method(text,"void resetView("), clear=method(text,"void clearPeople(");
 		assertTrue(block.contains("generation++")); assertTrue(block.contains("queryGeneration++"));
-		assertTrue(block.contains("cancelAll(); clearSnapshotWork()"));
-		assertTrue(block.contains("self=null; lastCamera=null; visiblePoints.clear()"));
-		assertTrue(block.contains("provider.renderSafe(visiblePoints)"));
-		assertTrue(block.contains("overlay.setSampleSource(null)"));
+		assertTrue(block.contains("cancelAll()")); assertTrue(block.contains("store.clear()"));
+		assertTrue(block.contains("lastCamera=null")); assertTrue(block.contains("clearPeople()"));
+		assertTrue(clear.contains("clearSnapshotWork()")); assertTrue(clear.contains("self=null; visiblePoints.clear()"));
+		assertTrue(clear.contains("provider.clear()")); assertTrue(clear.contains("overlay.clearPeople()"));
+		assertTrue(clear.contains("overlay.setSampleSource(null)"));
 		assertTrue(method(text,"void failAccess(").contains("blockAccess(MapModels.Access.ERROR)"));
 		assertTrue(method(text,"void failAccess(").contains("overlay.showErrorGate(message)"));
 		assertTrue(method(text,"void showError(").contains("failAccess(getString(message))"));
@@ -187,8 +189,13 @@ public class MapClientAccessContractTest{
 		assertTrue(error.contains("loadSettings(false); return;"));
 		String load=method(text,"void loadSettings(boolean");
 		assertTrue(load.contains("if(readPresence) readSelf();"));
-		assertTrue(load.contains("map_ui_settings_changed"));
+		assertTrue(load.contains("MapRequest.negotiatedSettings()"));
+		assertTrue(load.contains("allowInitialFix=readPresence && saved==null && store.firstEntry()"));
 		assertFalse(load.contains("requestDeviceLocation()")); assertFalse(load.contains("upload("));
+		assertTrue(load.contains("if(firstCameraPending) requestDeviceLocation(!result.active"));
+		assertTrue(method(text,"void locate(").contains("requestDeviceLocation(false)"));
+		assertFalse(method(text,"void refresh(").contains("requestDeviceLocation("));
+		assertFalse(method(text,"void refresh(").contains("upload("));
 	}
 	@Test public void pinModeIsSavedBeforeUploadAndReplyRevisionIsAdopted() throws Exception{
 		String text=fragment(),pin=method(text,"void confirmPin(");
@@ -251,7 +258,7 @@ public class MapClientAccessContractTest{
 		String dialog=method(text,"void stopService("); assertTrue(dialog.contains("new M3AlertDialogBuilder"));
 		assertTrue(dialog.contains("setTitle(R.string.map_ui_stop_service)")); assertTrue(dialog.contains("setMessage(R.string.map_ui_stop_service_confirm)"));
 		assertTrue(dialog.contains("setNegativeButton(R.string.cancel,null)")); assertTrue(dialog.contains("if(live(expected)) performStopService()"));
-		assertTrue(method(text,"void blockAccess(").contains("stopServiceDialog.dismiss()"));
+		assertTrue(method(text,"void resetView(").contains("stopServiceDialog.dismiss()"));
 		String request=method(source(JAVA+"api/requests/map/MapRequest.java"),"stopService()");
 		assertTrue(request.contains("HttpMethod.POST")); assertTrue(request.contains("\"/service/stop\"")); assertTrue(request.contains("MapModels.Settings.class, Map.of()"));
 	}
@@ -274,9 +281,10 @@ public class MapClientAccessContractTest{
 		String navigation=source("src/main/kotlin/org/joinmastodon/android/ui/compose/navigation/HomeLiquidNavigationView.kt");
 		assertTrue(navigation.contains("R.string.map_presence_title"));
 	}
-	@Test public void everyShownReloadsAuthoritativeSettingsWithoutLocalSponsorOrVisibilityInference() throws Exception{
-		String shown=method(fragment(),"void onShown("); assertTrue(shown.contains("loadSettings()"));
-		assertFalse(shown.contains("returningFromGate &&")); assertFalse(shown.contains("settings.visibility")); assertFalse(shown.contains("capabilities"));
+	@Test public void onlyUnexpiredNegotiatedCoverageCanSkipShownReloadOutsideGateFlows() throws Exception{
+		String shown=method(fragment(),"void onShown("); assertTrue(shown.contains("loadSettings(false)"));
+		assertTrue(shown.contains("!returningFromGate && reader!=null && store.resume(SystemClock.elapsedRealtime())!=null"));
+		assertFalse(shown.contains("settings.visibility")); assertFalse(shown.contains("capabilities"));
 		assertFalse(shown.contains("sponsorBadge")); assertFalse(shown.contains("consent.accepted="));
 	}
 	@Test public void stopCopyNamesResetAndExplicitlyExcludesUserDataDeletionAndSystemPermissionReset() throws Exception{

@@ -16,10 +16,20 @@ import okhttp3.Response;
 /** Header-only policy boundary for shared-client callers (albums/maps/novels included).
  * No JSON sniffing, navigation, persisted allow, response replay or interception of foreign hosts. */
 final class ContentAccessInterceptor implements Interceptor{
+	// Local-only tag from the three non-publishing factories. Never take this decision from a header.
+	enum MapRetraction{
+		ONLY;
+		static boolean matches(String path,String method){
+			return "DELETE".equals(method) && "/api/v1/map/presence".equals(path)
+					|| "PUT".equals(method) && "/api/v1/map/settings".equals(path)
+					|| "POST".equals(method) && "/api/v1/map/service/stop".equals(path);
+		}
+	}
 	@Override public Response intercept(Chain chain) throws IOException{
 		Request request=chain.request();
 		Uri uri=Uri.parse(request.url().toString());
 		if(!ContentAccessCoordinator.isProtectedRoute(uri,request.method())) return chain.proceed(request);
+		if(request.tag(MapRetraction.class)!=null && MapRetraction.matches(uri.getPath(),request.method())) return chain.proceed(request);
 		ContentAccessCoordinator.Owner owner=request.tag(ContentAccessCoordinator.Owner.class);
 		if(owner!=null && !owner.canDispatch()) throw unavailable();
 		AccountSession session=AccountSessionManager.getInstance().getLastActiveAccount();

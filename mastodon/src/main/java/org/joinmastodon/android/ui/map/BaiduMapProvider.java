@@ -29,6 +29,11 @@ public final class BaiduMapProvider extends AbstractMapProvider{
 	private TextureMapView mapView;
 	private BaiduMap map;
 	private Circle fuzzCircle;
+	private final BaiduMap.OnMarkerClickListener markerClick=marker->{
+		Bundle extras=marker.getExtraInfo();
+		if(extras!=null) markerClicked(extras.getString("map_marker"));
+		return true;
+	};
 	private final RequestAuthResultListener authListener=(status,message)->{ if(status!=0) fail("sdk_auth_failed"); };
 
 	public BaiduMapProvider(Context context){ super(context); }
@@ -57,11 +62,7 @@ public final class BaiduMapProvider extends AbstractMapProvider{
 			@Override public void onMapStatusChange(MapStatus status){ cameraMoved(); }
 			@Override public void onMapStatusChangeFinish(MapStatus status){ cameraIdle(); }
 		});
-		map.setOnMarkerClickListener(marker->{
-			Bundle extras=marker.getExtraInfo();
-			if(extras!=null) markerClicked(extras.getString("presence_id"));
-			return true;
-		});
+		map.setOnMarkerClickListener(markerClick);
 		map.setOnMapLongClickListener(latLng->{
 			MapCoordinateConverter.Coordinate coordinate=MapCoordinateConverter.bd09ToWgs84(latLng.latitude,latLng.longitude);
 			locationSelected(coordinate.latitude(),coordinate.longitude());
@@ -79,13 +80,19 @@ public final class BaiduMapProvider extends AbstractMapProvider{
 	@Override protected CameraState readCamera(){
 		MapStatus status=map.getMapStatus();
 		if(status==null || status.target==null || mapView.getWidth()<1 || mapView.getHeight()<1) return requestedCamera;
-		LatLng first=map.getProjection().fromScreenLocation(new Point(0,mapView.getHeight()));
-		LatLng second=map.getProjection().fromScreenLocation(new Point(mapView.getWidth(),0));
-		if(first==null || second==null) return requestedCamera;
-		MapCoordinateConverter.Coordinate a=MapCoordinateConverter.bd09ToWgs84(first.latitude,first.longitude);
-		MapCoordinateConverter.Coordinate b=MapCoordinateConverter.bd09ToWgs84(second.latitude,second.longitude);
-		MapCoordinateConverter.Coordinate center=MapCoordinateConverter.bd09ToWgs84(status.target.latitude,status.target.longitude);
-		return new CameraState(Math.min(a.latitude(),b.latitude()),Math.min(a.longitude(),b.longitude()),Math.max(a.latitude(),b.latitude()),Math.max(a.longitude(),b.longitude()),center.latitude(),center.longitude(),Math.round(status.zoom),requestedCamera==null?null:requestedCamera.regionId());
+		return cameraAt(MapCoordinateConverter.bd09ToWgs84(status.target.latitude,status.target.longitude),Math.round(status.zoom));
+	}
+	@Override protected int maxZoom(){ return Math.min(21,Math.round(map.getMaxZoomLevel())); }
+	@Override protected MapProjection.Viewport viewport(){
+		var projection=map.getProjection();
+		if(projection==null) return null;
+		return new MapProjection.Viewport(mapView.getWidth(),mapView.getHeight(),(lat,lng)->{
+			Point point=projection.toScreenLocation(toSdk(lat,lng));
+			return point==null ? null : new MapProjection.Pixel(point.x,point.y);
+		},(x,y)->{
+			LatLng point=projection.fromScreenLocation(new Point(x,y));
+			return point==null ? null : MapCoordinateConverter.bd09ToWgs84(point.latitude,point.longitude);
+		});
 	}
 
 	@Override protected void applyContentInsets(){
@@ -106,19 +113,24 @@ public final class BaiduMapProvider extends AbstractMapProvider{
 		long token=beginSnapshot(); if(token==0){ callback.accept(null); return; }
 		map.snapshot(bitmap->{ if(finishSnapshot(token) && !destroyed) callback.accept(bitmap); });
 	}
-	@Override public void selectPoint(String id){ super.selectPoint(id); }
-	@Override protected MarkerHandle addMarker(String id,double lat,double lng){
-		BitmapDescriptor initial=BitmapDescriptorFactory.fromBitmap(Bitmap.createBitmap(2,2,Bitmap.Config.ARGB_8888));
-		Bundle extras=new Bundle(); extras.putString("presence_id",id);
-		Marker marker=(Marker)map.addOverlay(new MarkerOptions().position(toSdk(lat,lng)).icon(initial).anchor(0.5f,0.5f).extraInfo(extras));
+	@Override protected MarkerHandle addMarker(String token,double lat,double lng,Bitmap icon){
+		BitmapDescriptor initial=BitmapDescriptorFactory.fromBitmap(icon);
+		Bundle extras=new Bundle(); extras.putString("map_marker",token);
+		Marker marker;
+		try{
+			marker=(Marker)map.addOverlay(new MarkerOptions().position(toSdk(lat,lng)).icon(initial).anchor(0.5f,0.5f).extraInfo(extras));
+			if(marker==null) throw new IllegalStateException("Marker unavailable");
+		}catch(RuntimeException error){ initial.recycle(); throw error; }
 		return new MarkerHandle(){
 			private BitmapDescriptor descriptor=initial;
 			@Override public void position(double latitude,double longitude){ marker.setPosition(toSdk(latitude,longitude)); }
 			@Override public void icon(Bitmap bitmap){
 				BitmapDescriptor replacement=BitmapDescriptorFactory.fromBitmap(bitmap);
-				marker.setIcon(replacement); descriptor.recycle(); descriptor=replacement;
+				try{ marker.setIcon(replacement); }catch(RuntimeException error){ replacement.recycle(); throw error; }
+				descriptor.recycle(); descriptor=replacement;
 			}
-			@Override public void remove(){ marker.remove(); descriptor.recycle(); }
+			@Override public void selected(boolean selected){ marker.setZIndex(selected?2:1); }
+			@Override public void remove(){ try{ marker.remove(); }finally{ descriptor.recycle(); } }
 		};
 	}
 	@Override public View getSampleSource(){ return mapView; }
@@ -127,7 +139,7 @@ public final class BaiduMapProvider extends AbstractMapProvider{
 	@Override protected void saveMap(Bundle state){ if(mapView!=null) mapView.onSaveInstanceState(state); }
 	@Override protected void destroyMap(){
 		SDKInitializer.removeAuthResultListener(authListener);
-		if(map!=null){ map.setOnMapLoadedCallback(null); map.setOnMapStatusChangeListener(null); map.setOnMapLongClickListener(null); }
+		if(map!=null){ map.removeMarkerClickListener(markerClick); map.setOnMapLoadedCallback(null); map.setOnMapStatusChangeListener(null); map.setOnMapLongClickListener(null); }
 		if(mapView!=null) mapView.onDestroy();
 		map=null; mapView=null;
 	}

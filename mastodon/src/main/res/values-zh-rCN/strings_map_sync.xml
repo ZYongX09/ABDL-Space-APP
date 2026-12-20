@@ -1,0 +1,7 @@
+<resources>
+	<string name="map_sync_too_dense">当前区域人数较多，请放大地图查看更小的范围。</string>
+	<string name="map_sync_retry">未能完整加载此区域，请点按刷新重试。</string>
+	<string name="map_sync_expired">连接网络以重新验证可展示的地图用户。</string>
+	<string name="map_sync_published">你的展示位置已更新。</string>
+	<string name="map_sync_update_failed">刷新失败，仍在显示上次验证有效的数据。</string>
+</resources>

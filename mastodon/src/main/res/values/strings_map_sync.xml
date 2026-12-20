@@ -1,0 +1,7 @@
+<resources>
+	<string name="map_sync_too_dense">Too many people to load at once. Zoom in to view a smaller area.</string>
+	<string name="map_sync_retry">Could not finish loading this area. Tap refresh to retry.</string>
+	<string name="map_sync_expired">Connect to verify who can be shown on the map.</string>
+	<string name="map_sync_published">Your display location has been updated.</string>
+	<string name="map_sync_update_failed">Could not refresh. Showing the last verified map.</string>
+</resources>

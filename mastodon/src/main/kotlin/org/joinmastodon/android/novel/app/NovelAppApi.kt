@@ -101,6 +101,12 @@ class NovelAppApi private constructor(
             }
             // Also fence a response already queued for resumption when logout wins the dispatcher race.
             authority.requireActive()
+            if (method == "POST" && path.startsWith("/authors/") && path.endsWith("/follow")) {
+                org.joinmastodon.android.ui.utils.UiUtils.runOnUiThread {
+                    if (authority.isActive()) org.joinmastodon.android.api.session.AccountSessionManager.getInstance()
+                        .tryGetAccount(authority.accountId)?.invalidateMapVisibility()
+                }
+            }
             return value
         } finally { NovelSessionRequests.unregister(authority, call) }
     }

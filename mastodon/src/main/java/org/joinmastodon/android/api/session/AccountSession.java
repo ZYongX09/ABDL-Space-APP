@@ -40,6 +40,7 @@ import org.joinmastodon.android.model.Role;
 import org.joinmastodon.android.model.Status;
 import org.joinmastodon.android.model.TimelineMarkers;
 import org.joinmastodon.android.model.Token;
+import org.joinmastodon.android.model.map.FriendMapStore;
 import org.joinmastodon.android.utils.ObjectIdComparator;
 
 import java.time.Instant;
@@ -103,6 +104,43 @@ public class AccountSession{
 	private transient AccountLocalPreferences localPreferences;
 	private transient NBWForumOptionsRepository nbwForumOptionsRepository;
 	private transient ContentAccessCoordinator contentAccessCoordinator;
+	private transient FriendMapStore mapStore;
+	private transient Token mapIdentity;
+	private transient String mapCredential;
+	private transient List<Runnable> mapObservers;
+	private transient Runnable retireHiddenMap;
+
+	public void setMapPaused(FriendMapStore store,boolean paused){
+		if(!ownsMapStore(store)) return;
+		if(retireHiddenMap!=null) org.joinmastodon.android.ui.utils.UiUtils.removeCallbacks(retireHiddenMap);
+		retireHiddenMap=null;
+		if(paused){
+			retireHiddenMap=()->{ store.clear(); retireHiddenMap=null; };
+			org.joinmastodon.android.ui.utils.UiUtils.runOnUiThread(retireHiddenMap,60_000);
+		}
+	}
+
+	public FriendMapStore friendMapStore(){
+		if(mapStore==null || !ownsMapStore(mapStore)){
+			if(mapStore!=null) mapStore.endSession();
+			mapIdentity=token;
+			mapCredential=token==null?null:token.accessToken;
+			mapStore=new FriendMapStore();
+		}
+		return mapStore;
+	}
+	public boolean ownsMapStore(FriendMapStore store){
+		return store!=null && store==mapStore && token==mapIdentity && java.util.Objects.equals(mapCredential,token==null?null:token.accessToken);
+	}
+	public Runnable observeMapVisibility(Runnable listener){
+		if(mapObservers==null) mapObservers=new ArrayList<>();
+		mapObservers.add(listener);
+		return ()->mapObservers.remove(listener);
+	}
+	public void invalidateMapVisibility(){
+		if(mapStore!=null) mapStore.clear();
+		if(mapObservers!=null) for(Runnable listener:new ArrayList<>(mapObservers)) listener.run();
+	}
 
 	public synchronized ContentAccessCoordinator getContentAccessCoordinator(){
 		if(contentAccessCoordinator==null) contentAccessCoordinator=new ContentAccessCoordinator(this);
@@ -110,6 +148,10 @@ public class AccountSession{
 	}
 
 	public void deactivateContentAccess(){
+		if(retireHiddenMap!=null){ org.joinmastodon.android.ui.utils.UiUtils.removeCallbacks(retireHiddenMap); retireHiddenMap=null; }
+		if(mapStore!=null) mapStore.endSession();
+		mapStore=null; mapIdentity=null; mapCredential=null;
+		invalidateMapVisibility();
 		if(contentAccessCoordinator!=null) contentAccessCoordinator.deactivate();
 	}
 

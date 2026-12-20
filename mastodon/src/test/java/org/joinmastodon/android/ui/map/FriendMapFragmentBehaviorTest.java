@@ -24,6 +24,8 @@ import org.joinmastodon.android.fragments.discover.FriendMapFragment;
 import org.joinmastodon.android.model.Account;
 import org.joinmastodon.android.model.Token;
 import org.joinmastodon.android.model.map.MapModels;
+import org.joinmastodon.android.model.map.MapSync;
+import com.google.gson.JsonObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -74,7 +76,8 @@ public class FriendMapFragmentBehaviorTest{
         ApiExecution.requests.clear(); Providers.current=null; Permissions.requests.clear();
         var constructor=AccountSession.class.getDeclaredConstructor(); constructor.setAccessible(true);
         AccountSession session=constructor.newInstance(); session.domain="map-offline.example.test";
-        session.self=new Account(); session.self.id="map-test"; session.token=new Token(); accountId=session.getID();
+        session.self=new Account(); session.self.id="map-test"; session.token=new Token(); session.token.accessToken="map-fixture-only"; accountId=session.getID();
+        ReflectionHelpers.setField(AccountSessionManager.getInstance(),"lastActiveAccountID",accountId);
         sessions=ReflectionHelpers.getField(AccountSessionManager.getInstance(),"sessions"); sessions.put(accountId,session);
         activity=Robolectric.buildActivity(Activity.class).setup().get(); activity.setTheme(R.style.Theme_Mastodon_Dark);
         FrameLayout root=new FrameLayout(activity); root.setId(12345); activity.setContentView(root);
@@ -88,6 +91,7 @@ public class FriendMapFragmentBehaviorTest{
     @After public void cleanup(){
         if(fragment!=null) fragment.onDestroyView();
         if(sessions!=null) sessions.remove(accountId);
+        ReflectionHelpers.setField(AccountSessionManager.getInstance(),"lastActiveAccountID",null);
         ApiExecution.requests.clear(); Providers.current=null;
     }
     private void accepted(){ settings.consent.accepted=true; settings.consent.acceptedVersion=MapModels.CONSENT_VERSION; }
@@ -173,9 +177,10 @@ public class FriendMapFragmentBehaviorTest{
             grantLocation(); accepted(); settings.babyVerified=true; settings.visibilityConfirmed=true; settings.locationMode="pinned";
             if(existing) fragment.refresh();
             reply(last(),settings);
-            MapModels.Presence presence=new MapModels.Presence(); presence.active=existing;
-            if(existing){ presence.point=new MapModels.Point(); presence.point.lat=40; presence.point.lng=116; }
-            reply(last(),presence); ShadowLooper.idleMainLooper();
+            if(existing){
+                assertFalse("Refreshing must not request another location fix",last().getURL().getPath().endsWith("/presence/me"));
+            }else reply(last(),new MapModels.Presence());
+            ShadowLooper.idleMainLooper();
             assertEquals(0,presenceWrites()); assertEquals(31.25,Providers.current.camera.centerLat(),0.0001);
         }
     }
@@ -455,6 +460,132 @@ public class FriendMapFragmentBehaviorTest{
         ShadowLooper.idleMainLooper(2600,TimeUnit.MILLISECONDS);
         assertNotNull(snapshots.get(snapshots.size()-1));
         int events=sources.size(); late.accept(Bitmap.createBitmap(8,8,Bitmap.Config.ARGB_8888)); ShadowLooper.idleMainLooper(); assertEquals(events,sources.size());
+    }
+    private static final MapProvider.CameraState LOCAL=new MapProvider.CameraState(31.211,121.501,31.212,121.502,31.2115,121.5015,14,null);
+    private JsonObject syncBody(MastodonAPIRequest<?> call) throws Exception{
+        assertEquals("POST",call.getMethod());assertEquals("/api/v1/map/sync",call.getURL().getPath());
+        assertTrue(call.isSensitiveRequest());
+        return (JsonObject)field(MastodonAPIRequest.class,"requestBody").get(call);
+    }
+    private MapSync.Reply syncReply(MastodonAPIRequest<?> call,String state,int count,long valid) throws Exception{
+        JsonObject data=syncBody(call);MapSync.Reply out=new MapSync.Reply();
+        out.settingsVersion=7;out.validForMs=valid;out.tiles=new ArrayList<>();
+        MapSync.Tile tile=null;
+        for(var ref:data.getAsJsonArray("tiles")){
+            MapSync.Tile item=new MapSync.Tile();item.state=state;item.key=ref.getAsJsonObject().get("key").getAsString();
+            item.token="opaque";item.complete=true;item.points=new ArrayList<>();out.tiles.add(item);
+            String[] parts=item.key.split("/");double span=180.0/(1<<Integer.parseInt(parts[0]));
+            if(Integer.parseInt(parts[1])==(int)((LOCAL.centerLng()+180)/span) && Integer.parseInt(parts[2])==(int)((LOCAL.centerLat()+90)/span)) tile=item;
+        }
+        assertNotNull(tile);
+        for(int i=0;i<count;i++){
+            MapModels.Point p=new MapModels.Point();p.id=String.valueOf(i+1);p.lat=LOCAL.centerLat();p.lng=LOCAL.centerLng();p.precisionLevel="1km";
+            p.account=new MapModels.Account();p.account.id=p.id;p.account.username="synthetic"+p.id;tile.points.add(p);
+        }
+        return out;
+    }
+    private MastodonAPIRequest<?> beginSync() throws Exception{
+        accepted(); settings.visibility="hidden";settings.babyVerified=true; settings.visibilityConfirmed=true;
+        settings.capabilities=new MapModels.Capabilities();settings.capabilities.canStopService=true;settings.capabilities.mapSync=1;
+        reply(last(),settings);
+        assertEquals(1,ApiExecution.requests.size());
+        Providers.current.setCamera(LOCAL);fragment.onCameraIdle(LOCAL);
+        ShadowLooper.idleMainLooper(1700,TimeUnit.MILLISECONDS);
+        assertEquals("open",syncBody(last()).get("intent").getAsString());
+        return last();
+    }
+    @Test public void twentyCoveredCameraMovesAndFiveTabsIssueNoAdditionalRequests() throws Exception{
+        MastodonAPIRequest<?> call=beginSync();reply(call,syncReply(call,"replace",137,60_000));
+        assertEquals(137,Providers.current.rendered.size());int before=ApiExecution.requests.size();
+        for(int i=0;i<20;i++){
+            fragment.onCameraMove();fragment.onCameraIdle(LOCAL);ShadowLooper.idleMainLooper(450,TimeUnit.MILLISECONDS);
+        }
+        for(int i=0;i<5;i++){
+            fragment.setTabVisible(false);assertTrue(Providers.current.rendered.isEmpty());
+            assertNull(sources.get(sources.size()-1));fragment.setTabVisible(true);
+            ShadowLooper.idleMainLooper(450,TimeUnit.MILLISECONDS);assertEquals(137,Providers.current.rendered.size());
+        }
+        assertEquals(before,ApiExecution.requests.size());assertEquals(0,presenceWrites());
+        Bundle saved=new Bundle();fragment.onSaveInstanceState(saved);assertFalse(saved.containsKey("map_sdk_state"));
+    }
+    @Test public void manualRefreshCoalescesAndOnlyPublishesCompleteReplacement() throws Exception{
+        MastodonAPIRequest<?> call=beginSync();reply(call,syncReply(call,"replace",1,60_000));
+        grantLocation();int before=ApiExecution.requests.size();fragment.refresh();fragment.refresh();
+        assertEquals(before+1,ApiExecution.requests.size());assertEquals("refresh",syncBody(last()).get("intent").getAsString());
+        assertEquals(1,Providers.current.rendered.size());assertEquals(0,presenceWrites());
+        reply(last(),syncReply(last(),"unchanged",0,60_000));assertEquals(1,Providers.current.rendered.size());
+        fragment.refresh();MapSync.Reply page=syncReply(last(),"replace",200,60_000);
+        page.tiles.get(0).complete=false;page.tiles.get(0).nextCursor="next";reply(last(),page);
+        assertEquals("page",syncBody(last()).get("intent").getAsString());assertTrue(Providers.current.rendered.isEmpty());
+        MapSync.Reply rest=syncReply(last(),"replace",101,60_000);
+        for(MapModels.Point p:rest.tiles.get(0).points) p.id=p.account.id=String.valueOf(200+Integer.parseInt(p.id));
+        reply(last(),rest);assertEquals(301,Providers.current.rendered.size());assertEquals(0,presenceWrites());
+        assertEquals(LOCAL,Providers.current.camera);
+    }
+    @Test public void revokedDetailsAndLateChecksCannotReappearAfterExpiryOrLeaving() throws Exception{
+        var call=beginSync();MapSync.Reply data=syncReply(call,"replace",1,10_000);reply(call,data);
+        MapModels.Point old=data.tiles.get(0).points.get(0);fragment.onMarkerClick(old);
+        assertEquals(MapSheetState.Page.PERSON,overlay().state().page());assertSame(old,Providers.current.fuzz);
+        ShadowLooper.idleMainLooper(8200,TimeUnit.MILLISECONDS);
+        var check=last();assertEquals("check",syncBody(check).get("intent").getAsString());
+        fail(check,503);assertEquals(1,Providers.current.rendered.size());
+        ShadowLooper.idleMainLooper(2000,TimeUnit.MILLISECONDS);
+        assertTrue(Providers.current.rendered.isEmpty());assertNull(Providers.current.fuzz);
+        assertNotEquals(MapSheetState.Page.PERSON,overlay().state().page());
+        fragment.onMarkerClick(old);assertNotEquals(MapSheetState.Page.PERSON,overlay().state().page());
+        fragment.refresh();var retry=last();fragment.setTabVisible(false);
+        reply(retry,syncReply(retry,"replace",1,60_000));assertTrue(Providers.current.rendered.isEmpty());
+        assertEquals(0,presenceWrites());
+    }
+    @Test public void invalidationClearsBeforeReloadAndNeverFallsBackToLegacy() throws Exception{
+        var call=beginSync();reply(call,syncReply(call,"replace",1,10_000));
+        ShadowLooper.idleMainLooper(8200,TimeUnit.MILLISECONDS);var check=last();
+        reply(check,syncReply(check,"invalidate",0,10_000));assertTrue(Providers.current.rendered.isEmpty());
+        assertEquals("open",syncBody(last()).get("intent").getAsString());
+        fail(last(),500);ShadowLooper.idleMainLooper(1,TimeUnit.SECONDS);
+        assertFalse(ApiExecution.requests.stream().anyMatch(c->c.getURL().getPath().endsWith("/presence")));
+        assertEquals(0,presenceWrites());
+    }
+    @Test public void switchingAwayDuringAPageClearsAndRejectsItsLateReply() throws Exception{
+        var call=beginSync();MapSync.Reply page=syncReply(call,"replace",1,60_000);
+        page.tiles.get(0).complete=false;page.tiles.get(0).nextCursor="page2";reply(call,page);
+        var old=last();assertTrue(Providers.current.rendered.isEmpty());
+        sessions.get(accountId).deactivateContentAccess();reply(old,syncReply(old,"replace",0,60_000));
+        assertTrue(Providers.current.rendered.isEmpty());assertNull(fragment.getMapSampleView());
+        assertTrue((Boolean)field(MastodonAPIRequest.class,"canceled").get(old));
+    }
+    @Test public void visibilityMutationWhileHiddenDoesNotReuseTheOldSnapshot() throws Exception{
+        var call=beginSync();reply(call,syncReply(call,"replace",1,60_000));
+        fragment.setTabVisible(false);sessions.get(accountId).invalidateMapVisibility();fragment.setTabVisible(true);
+        assertEquals("/api/v1/map/settings",last().getURL().getPath());assertTrue(Providers.current.rendered.isEmpty());
+    }
+    @Test public void anExistingPinnedPointIsNotOverwrittenOnFirstEntry() throws Exception{
+        grantLocation();accepted();settings.babyVerified=true;settings.visibilityConfirmed=true;settings.locationMode="pinned";
+        reply(last(),settings);MapModels.Presence presence=new MapModels.Presence();presence.active=true;
+        presence.point=new MapModels.Point();presence.point.lat=40;presence.point.lng=116;reply(last(),presence);
+        ShadowLooper.idleMainLooper();assertEquals(0,presenceWrites());assertEquals(31.25,Providers.current.camera.centerLat(),0.0001);
+    }
+    @Test public void firstDragRejectsLateAutomaticLocationAndDoesNotRecenterOrPublish() throws Exception{
+        grantLocation();accepted();settings.babyVerified=true;settings.visibilityConfirmed=true;
+        settings.capabilities=new MapModels.Capabilities();settings.capabilities.mapSync=1;reply(last(),settings);
+        fragment.onMapGesture();Providers.current.setCamera(LOCAL);fragment.onCameraIdle(LOCAL);
+        ShadowLooper.idleMainLooper(500,TimeUnit.MILLISECONDS);assertEquals(LOCAL,Providers.current.camera);
+        assertEquals(0,presenceWrites());assertEquals("open",syncBody(last()).get("intent").getAsString());
+    }
+    @Test public void locateOnlyCentersAndExplicitActionCanPublish() throws Exception{
+        grantLocation();accepted();settings.babyVerified=true;settings.visibilityConfirmed=true;reply(last(),settings);
+        MapModels.Presence presence=new MapModels.Presence();presence.active=true;presence.point=new MapModels.Point();reply(last(),presence);
+        ShadowLooper.idleMainLooper();fragment.locate();ShadowLooper.idleMainLooper();assertEquals(0,presenceWrites());
+        fragment.publishLocation();ShadowLooper.idleMainLooper();assertEquals(1,presenceWrites());
+    }
+    @Test public void legacyLimitMeansPartialNotExactlyOneHundred() throws Exception{
+        accepted();settings.babyVerified=true;settings.visibilityConfirmed=true;reply(last(),settings);
+        Providers.current.setCamera(LOCAL);fragment.onCameraIdle(LOCAL);ShadowLooper.idleMainLooper(450,TimeUnit.MILLISECONDS);
+        MapModels.PresenceList result=new MapModels.PresenceList();result.clusters=List.of();result.points=new ArrayList<>();
+        for(int i=1;i<=100;i++){
+            MapModels.Point p=new MapModels.Point();p.id=""+i;p.lat=LOCAL.centerLat();p.lng=LOCAL.centerLng();p.anonymous=true;p.precisionLevel="1km";result.points.add(p);
+        }
+        reply(last(),result);assertEquals(100,Providers.current.rendered.size());assertFalse((Boolean)ReflectionHelpers.getField(overlay(),"complete"));
     }
     @Implements(android.app.Fragment.class) public static class Permissions{
         static final List<String[]> requests=new ArrayList<>();

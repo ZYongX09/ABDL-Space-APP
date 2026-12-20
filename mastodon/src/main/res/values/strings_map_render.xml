@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="map_render_refresh">Refresh people in this area</string>
+    <string name="map_render_center">Center on this device</string>
+    <string name="map_render_center_accessible">Center on this device without sharing your location</string>
+    <string name="map_render_publish">Update my displayed location</string>
+    <string name="map_render_publish_hint">Use this device’s location with your current visibility and precision settings.</string>
+    <string name="map_render_in_view">%1$d in view</string>
+    <string name="map_render_loaded">%1$d loaded</string>
+    <string name="map_render_loading">Loading this area…</string>
+    <string name="map_render_more">Loading more…</string>
+    <string name="map_render_refreshing">Refreshing…</string>
+    <string name="map_render_retry">Try again</string>
+    <string name="map_render_unloaded">Area not loaded</string>
+    <string name="map_render_partial">Some areas haven’t loaded. Zoom in or try again when connected.</string>
+    <string name="map_render_refresh_failed">Couldn’t refresh. Check your connection and try again.</string>
+    <string name="map_render_load_area">Load this area</string>
+    <string name="map_render_updated">Updated %1$s</string>
+    <string name="map_render_status">%1$s · %2$s</string>
+    <string name="map_render_cluster">People in this group</string>
+    <string name="map_render_group_count">%1$d in this group</string>
+    <string name="map_render_show_all">Back to everyone in view</string>
+    <string name="map_render_profile">View %1$s’s profile</string>
+    <string name="map_render_focus">Show %1$s on the map</string>
+    <string name="map_render_more_people">Swipe up to see</string>
+</resources>
